@@ -426,6 +426,48 @@ def test_compare_uses_resolved_command_allocations() -> None:
         assert message in render("/compare V1 V2", state, history)
 
 
+def test_pending_groups_severity_and_announces_transitions_only() -> None:
+    state: Row = {
+        "paused": False,
+        "run": {},
+        "edges": {},
+        "jobs": {},
+        "visits": {"V1": {"status": "open"}},
+        "questions": {"Q1": {"visit": "V1", "route": "user", "text": "precision?"}},
+        "queue": {
+            "T1": {
+                "visit": "V1",
+                "status": "queued",
+                "task": "measure",
+                "waiting_for": "GPU held",
+            },
+            "T2": {"visit": "V2", "status": "failed", "summary": "build failed"},
+        },
+    }
+    terminal = Terminal("demo")
+    terminal.console = RichConsole(width=110, no_color=True)
+    with terminal.console.capture() as first:
+        terminal.update(state)
+        terminal.announce_reviews()
+        terminal.announce_reviews()
+    for level in ("STATUS", "WARNING", "ERROR"):
+        assert first.get().count(f"{level} · /pending") == 1
+    assert "无需操作" in first.get()
+    assert "需要你回答" in first.get()
+    pending = render("/pending", state, [])
+    assert "[STATUS] T1" in pending
+    assert "[WARNING] user | Q1" in pending
+    assert "[ERROR] T2" in pending
+    state["queue"]["T1"]["status"] = "interrupted"
+    with terminal.console.capture() as changed:
+        terminal.update(state)
+        terminal.announce_reviews()
+    assert "ERROR · /pending" in changed.get()
+    assert "T1" in changed.get()
+    assert "T2" not in changed.get()
+    assert "Q1" not in changed.get()
+
+
 def test_waits_follow_ownership_and_nested_pauses() -> None:
     state: Row = {
         "paused": True,

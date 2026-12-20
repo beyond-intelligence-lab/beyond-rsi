@@ -16,10 +16,12 @@ from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.text import Text
 
-from hmz.cli.graph_views import blockers, proposals, run_label
+from hmz.cli.graph_views import Notice, blockers, proposals, run_label
 from hmz.cli.output import colours
 
 type Row = dict[str, Any]
+
+_LEVELS = {"ERROR": "red", "WARNING": "yellow", "STATUS": "cyan"}
 
 
 def _answer(raw: str) -> str:
@@ -98,8 +100,8 @@ class Terminal:
         self.status = ""
         self.reviews: dict[str, Row] = {}
         self.announced: set[str] = set()
-        self.waits: dict[str, str] = {}
-        self.shown: dict[str, str] = {}
+        self.waits: dict[str, Notice] = {}
+        self.shown: dict[str, Notice] = {}
         self.context = ""
         self.tools: deque[str] = deque(maxlen=8)
         self.calls = 0
@@ -130,23 +132,29 @@ class Terminal:
                 f"\n请告诉 A 选择、暂缓或拒绝 {key}。查看详情: /pending", style="yellow"
             )
             self.console.print(
-                Panel(body, title="需要你决定 · 待审批路径", border_style="yellow")
-            )
-            self.announced.add(key)
-        changed = [
-            f"{key} · {message}"
-            for key, message in self.waits.items()
-            if self.shown.get(key) != message
-        ]
-        if changed:
-            self.console.print(
                 Panel(
-                    Text("\n\n".join(changed)),
-                    title="等待处理 · /pending",
+                    body,
+                    title="WARNING · 需要你决定 · 待审批路径",
                     border_style="yellow",
                 )
             )
-            self.shown = self.waits.copy()
+            self.announced.add(key)
+        for level, color in _LEVELS.items():
+            changed = [
+                f"{key} · {notice.message}"
+                for key, notice in self.waits.items()
+                if notice.level == level and self.shown.get(key) != notice
+            ]
+            if not changed:
+                continue
+            self.console.print(
+                Panel(
+                    Text("\n\n".join(changed)),
+                    title=f"{level} · /pending",
+                    border_style=color,
+                )
+            )
+        self.shown = self.waits.copy()
 
     def progress(self, kind: str, text: str) -> None:
         if kind == "tool":
@@ -218,14 +226,18 @@ class Terminal:
         if self.reviews:
             ids = ", ".join(list(self.reviews)[:4])
             bar.append(
-                f"  ·  待审批 ({len(self.reviews)}): {ids}  /pending",
+                f"  ·  WARNING 待审批 ({len(self.reviews)}): {ids}  /pending",
                 style="bold yellow",
             )
+        for level, color in _LEVELS.items():
+            keys = [key for key, notice in self.waits.items() if notice.level == level]
+            if keys:
+                bar.append(
+                    f"  ·  {level} ({len(keys)}): {', '.join(keys[:4])}",
+                    style=f"bold {color}",
+                )
         if self.waits:
-            ids = ", ".join(list(self.waits)[:4])
-            bar.append(
-                f"  ·  待处理 ({len(self.waits)}): {ids}  /pending", style="bold yellow"
-            )
+            bar.append("  /pending")
         return Group(*([details] if details else []), line, bar)
 
     def input_frame(self) -> Live:

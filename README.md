@@ -182,6 +182,9 @@ opening and when the console becomes idle. Their IDs stay beside the
 prompt until selected or rejected, even after a progress report.
 The prompt also tracks unanswered questions, graph and branch pauses,
 queued or interrupted tasks and stopped explorations. `/pending` shows
+the same severity labels as the notification cards: `STATUS` for automatic
+queueing and progress, `WARNING` for decisions, pauses or blocked experiments,
+and `ERROR` for failures and interruptions. Each notice says
 who can act: answer user questions, retry B's decisions with `resolve`,
 or resume the paused scope. Approving a path does not lift a pause.
 Redirected output stays compact.
