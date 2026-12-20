@@ -35,6 +35,7 @@ filesystem:
     - ${TMPDIR}/hmz-????????/**
     - ${TMPDIR}/humanize-{uid}/nofolder/**
     - ${XDG_STATE_HOME}/hmz/**
+    - "{graph:copilot-home}/session-state/{graph:session-id}/events.jsonl"  # billing only, local Copilot sessions registered to this graph
     - ${XDG_DATA_HOME}/hmz/**
     - ${XDG_CONFIG_HOME}/hmz/settings.yaml
     - ${HOME}/.config/systemd/user/{hmz-daemon.service,default.target.wants/hmz-daemon.service}

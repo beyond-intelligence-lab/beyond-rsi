@@ -224,8 +224,14 @@ Device allocations must match. For `on-demand`, all commands in a job
 must resolve to one allocation, not just the same request string.
 These remain session reports, not independent proof of the underlying data.
 After five idle seconds the terminal reports human questions, failures,
-then progress. `/usage` distinguishes native Copilot counters, context
-occupancy and fallback estimates. Copilot and Codex keep separate A chats
+then progress. `/usage` shows graph totals, roles, visits, exploration runs
+and the latest budget. Cached input is a share of input tokens, not extra
+tokens. Native session totals, context and fallback estimates are separate.
+The footer refreshes reported AI credits (AIC) in the background. Only local
+Copilot sessions registered to this graph count, once each. Partial billing
+is a subtotal, not a quota; unavailable billing is not zero. Shared planner
+sessions that cannot be attributed to one run appear under `shared`.
+Copilot and Codex keep separate A chats
 and a planning chat per graph and agent. Their own harness settings govern
 auto-compaction, even without counters. `/compact` requests native foreground
 compaction. Other agents use local excerpts at 8192 estimated retained tokens.

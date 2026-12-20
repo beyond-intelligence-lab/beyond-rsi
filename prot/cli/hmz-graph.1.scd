@@ -83,6 +83,14 @@ native cumulative counters by session and totals across console, exploration
 plans, decisions and jobs. Context occupancy is separate. Missing provider
 data is not zero; A fallback estimates (UTF-8 bytes divided by three,
 rounded up per message) are separate from native usage and billing.
+/usage summarizes cumulative tokens, cached reads as a share of input,
+and reported AI credits (AIC) for the graph, by role, visit and exploration,
+with the latest run's budget. Unattributable cross-run usage is separate.
+Only registered local Copilot sessions are read for billing. Count each
+native session once, using cumulative totalNanoAiu (one billion per AIC),
+not a sum of checkpoints or an estimate from tokens. Mark incomplete
+coverage as partial and absent billing as unavailable. The terminal footer
+shows the latest graph AIC subtotal. Account-wide quotas are not included.
 Copilot and Codex retain separate foreground and background chats per
 graph and agent. Auto-compaction follows the harness settings regardless
 of metering. /compact uses the native command (requires advertisement for ACP).
@@ -416,6 +424,9 @@ kind (error category) and message (original error text without redaction).
 The graph branch holds shared code, docs/ and tools/. Detached worktrees
 are kept in .hmz-graph-GRAPH beside REPO. History is kept under the
 daemon's state directory.
+For accounting, the console reads session-state/ID/events.jsonl under the
+configured local Copilot home only for session IDs recorded in this graph's
+chats. It does not enumerate sessions or persist their transcripts.
 
 # EXAMPLES
 

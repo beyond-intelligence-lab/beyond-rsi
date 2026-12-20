@@ -124,30 +124,56 @@ def _values(values: Row) -> str:
     return "  ·  ".join(f"{k}: {v}" for k, v in values.items()) or "—"
 
 
+def credit_label(row: Row) -> str:
+    """Format reported credits without converting absent billing into zero."""
+    if "nano_aiu" not in row:
+        return "AIC unavailable"
+    amount = row["nano_aiu"] / 1_000_000_000
+    value = f"{amount:,.2f}"
+    if amount and value == "0.00":
+        value = "<0.01"
+    partial = row.get("partial") or row.get("billing") == "partial"
+    return f"{value} AIC" + (" (partial)" if partial else "")
+
+
+def _subtotal(row: Row) -> str:
+    total = row.get("totalTokens")
+    if total is None and "inputTokens" in row and "outputTokens" in row:
+        total = row["inputTokens"] + row["outputTokens"]
+    tokens = f"{total:,} tokens" if total is not None else "tokens unavailable"
+    if total is not None and row.get("tokens_partial"):
+        tokens += " (partial)"
+    cache = ""
+    if row.get("inputTokens") and "cachedReadTokens" in row:
+        cache = f" · {row['cachedReadTokens'] / row['inputTokens']:.1%} cached input"
+    return f"{credit_label(row)} · {tokens}{cache}"
+
+
 def usage(data: Row) -> str:
     """Keep estimates and context occupancy separate from billed totals."""
-    lines = ["Token usage", "  Native: " + _values(data["native"])]
-    for session in data["sessions"].values():
-        lines.extend(
-            [
-                f"  {session['role']} · {session['chat']}",
-                "    " + _values(session["counts"]),
-                "    Context: " + _values(session["context"]),
-            ]
+    summary = "Graph total · " + _subtotal(data["total"])
+    lines = [summary, "Native: " + _values(data["native"])]
+    for key, session in data["sessions"].items():
+        lines.append(
+            f"  {session['role']} · {key} · {credit_label(session)} · "
+            + _values(session["counts"])
         )
+        if session["context"]:
+            lines.append("    Context: " + _values(session["context"]))
     if data["unavailable"]:
         lines.append("  Unavailable: " + ", ".join(data["unavailable"]))
     if data["estimated"]:
         lines.append("  Estimated: " + _values(data["estimated"]))
     lines.append(
-        _values(
-            {
-                k: v
-                for k, v in data.items()
-                if k not in {"native", "sessions", "unavailable", "estimated"}
-            }
-        )
+        _values({k: v for k, v in data.items() if not isinstance(v, (list, dict))})
     )
+    for group in ("visits", "runs", "roles"):
+        if rows := data[group]:
+            lines.append(group.title())
+            lines.extend(f"  {key} · {_subtotal(row)}" for key, row in rows.items())
+    if "limit" in (budget := data["budget"]):
+        lines.append(f"{budget['run']} budget · {budget_label(budget)}")
+    lines.append(summary)
     return "\n".join(lines)
 
 
@@ -161,7 +187,7 @@ Paste           Keep multiple lines in the draft on bracketed-paste terminals
 /reconcile      List missed results; /reconcile JOB previews a correction
 /pending        List decisions, paused branches and unfinished work
 /compare V1 V2  Compare recorded jobs and candidate commits
-/usage          Show session usage
+/usage          Show graph AIC, tokens, cached input and budget by role, visit and run
 /compact        Compact the foreground conversation
 /quit           Leave the console without stopping B
 /help           Show these commands"""

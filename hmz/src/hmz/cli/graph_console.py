@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 from rich.cells import cell_len
 
 from hmz import atomic, places
-from hmz.cli import graph_map, graph_views
+from hmz.cli import graph_map, graph_usage, graph_views
 from hmz.rpc import Code
 from hmz.runtime.graph_sessions import converse, native, snapshots, totals
 from hmz.sdk import Refused
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
     from hmz.cli.graph_terminal import Terminal
     from hmz.cli.tree import Call
+    from hmz.sdk.client import Client
 
 type Row = dict[str, Any]
 type Notice = tuple[int, int, str]
@@ -276,6 +277,20 @@ def _summary(state: Row) -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
+def _history(client: Client, graph: str) -> Iterator[Row]:
+    cursor = 0
+    while events := client.call("graph.history", {"graph": graph, "since": cursor})[
+        "events"
+    ]:
+        yield from events
+        cursor = events[-1]["seq"]
+
+
+def _accounting(client: Client, graph: str, sessions: dict[str, str]) -> Row:
+    ledger = graph_usage.Ledger(sessions, _history(client, graph))
+    return ledger.summarize(totals(client, ledger.refs, billing=graph_usage.Billing()))
+
+
 class Console:
     """Manage foreground plans and idle notifications for one local graph."""
 
@@ -316,6 +331,8 @@ class Console:
         self.front = "A:" + self.agent
         self.back = "background:" + self.agent
         self.report: Future[tuple[str, str]] | None = None
+        self.meter: threading.Thread | None = None
+        self.refresh_at = 0.0
         self.batch: list[Notice] = []
         self.last = time.monotonic()
         self.save()
@@ -382,10 +399,7 @@ class Console:
             self.terminal.restore(turns)
 
     def history(self) -> Iterator[Row]:
-        cursor = 0
-        while events := self.rpc("history", since=cursor)["events"]:
-            yield from events
-            cursor = events[-1]["seq"]
+        return _history(self.call.client, self.call.graph)
 
     def reconcile(self, job: str = "", *, startup: bool = False) -> None:
         """Only an explicit job preview can arm a single, revision-bound correction."""
@@ -431,20 +445,54 @@ class Console:
         self.emit(graph_views.render(command, state, self.history()))
 
     def usage(self) -> Row:
-        refs = self.sessions.copy()
-        for event in self.history():
-            data = event["data"]
-            if event["kind"] == "chat":
-                refs[data["job"]] = data["chat"]
-            elif event["kind"] == "plan" and data.get("chat"):
-                refs["B:" + data["chat"]] = data["chat"]
-            elif data.get("decision_chat"):
-                refs["decision:" + data["decision_chat"]] = data["decision_chat"]
+        data = _accounting(self.call.client, self.call.graph, self.sessions)
+        if self.terminal:
+            self.terminal.credits = graph_views.credit_label(data["total"])
+        run = self.rpc("status")["run"]
         return {
-            **totals(self.call.client, refs),
+            **data,
+            "budget": {
+                k: run[k]
+                for k in (
+                    "run",
+                    "steps",
+                    "limit",
+                    "elapsed_seconds",
+                    "max_seconds",
+                    "tokens",
+                    "max_tokens",
+                )
+                if k in run
+            },
             "estimated": self.state["usage"],
             "pending": len(self.state["pending"]),
         }
+
+    def refresh_credits(self) -> None:
+        """Keep graph history and session reads off the interactive input thread."""
+        terminal = self.terminal
+        if (
+            not terminal
+            or time.monotonic() < self.refresh_at
+            or (self.meter and self.meter.is_alive())
+        ):
+            return
+        self.refresh_at = time.monotonic() + 60
+        sessions = self.sessions.copy()
+        graph = self.call.graph
+
+        def refresh() -> None:
+            from hmz.sdk.client import Client
+
+            try:
+                with Client.local() as client:
+                    data = _accounting(client, graph, sessions)
+                terminal.credits = graph_views.credit_label(data["total"])
+            except (OSError, ValueError, RuntimeError):
+                terminal.credits = "AIC unavailable"
+
+        self.meter = threading.Thread(target=refresh, daemon=True)
+        self.meter.start()
 
     def line(self, text: str) -> None:
         self.operation = "console"
@@ -810,6 +858,7 @@ class Console:
         )
 
     def tick(self, *, typing: bool) -> None:
+        self.refresh_credits()
         events = self.rpc("history", since=self.state["cursor"])["events"]
         if events:
             for event in events:
@@ -1122,6 +1171,7 @@ def interact(console: Console, task: str | None = None) -> None:
 
         console.terminal = Terminal(console.call.graph, console.agent)
         console.terminal.update(console.rpc("status"))
+        console.refresh_credits()
     console.emit(
         f"A | {console.call.graph} | {console.agent} | "
         "/help /graph /research /reconcile /pending /usage /quit"

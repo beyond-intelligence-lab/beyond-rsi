@@ -11,6 +11,7 @@ import time
 import tty
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -24,6 +25,104 @@ from hmz.coganchor.agents.usage import ADAPTERS, CopilotUsage
 from tests.integration.doubles_core import AGENT, install
 
 pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("daemon")]
+
+
+def test_graph_usage_scopes_local_billing_and_splits_reused_chats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / ".copilot"
+    backend = "copilot-lab"
+    monkeypatch.setattr(
+        "hmz.settings.read", lambda: {"clis": {backend: {"state": [str(home)]}}}
+    )
+    meter = CopilotUsage()
+    for ident in ("early", "late", "shared", "unrelated"):
+        folder = home / "session-state" / ident
+        folder.mkdir(parents=True)
+        stamp = "2026-01-01T00:00:05Z" if ident == "early" else "2026-01-01T00:00:25Z"
+        checkpoint = {
+            "type": "session.usage_checkpoint",
+            "data": {"totalNanoAiu": 900000000},
+        }
+        bill = {
+            "type": "session.shutdown",
+            "timestamp": stamp,
+            "data": {
+                "accountingSnapshot": {
+                    "totalNanoAiu": 1250000000.0,
+                    "aiCreditsStatus": "complete",
+                }
+            },
+        }
+        (folder / "events.jsonl").write_text(
+            "\n".join(map(json.dumps, [checkpoint, bill, bill])) + "\n{"
+        )
+        meter.record(
+            ident,
+            {
+                "totalTokens": 110,
+                "inputTokens": 100,
+                "outputTokens": 10,
+                "cachedReadTokens": 80,
+            },
+            {},
+            compact=False,
+        )
+    (home / "session-state" / "linked").symlink_to(home / "session-state" / "unrelated")
+    entries = [
+        {
+            "backend": backend,
+            "provider": "local",
+            "ident": ident,
+            "at": "2026-01-01T00:00:22Z" if ident == "late" else "2026-01-01T00:00:02Z",
+        }
+        for ident in ("early", "late", "shared")
+    ]
+    events: list[dict[str, Any]] = [
+        {"kind": "explore", "at": 1767225600, "data": {"run": "R1"}},
+        {"kind": "plan", "data": {"chat": "planner"}},
+        {"kind": "ended", "at": 1767225610, "data": {}},
+        {"kind": "explore", "at": 1767225620, "data": {"run": "R2"}},
+        {"kind": "plan", "data": {"chat": "planner"}},
+        {
+            "kind": "started",
+            "data": {"job": "J1", "visit": "V1", "role": "work", "assignment": "T1"},
+        },
+        {"kind": "chat", "data": {"job": "J1", "chat": "worker"}},
+    ]
+    call = MagicMock(graph="usage", agent=f"{backend}/test", json=False)
+    call.client.call.side_effect = [
+        {"repo": str(tmp_path), "questions": {}, "revision": 0},
+        {"events": [dict(e, seq=i) for i, e in enumerate(events, 1)]},
+        {"events": []},
+        {"run": {"run": "R2", "steps": 1, "limit": "5"}},
+    ]
+    call.client.chats.get.return_value.said = {"sessions": [*entries, entries[0]]}
+    call.client.chats.get.side_effect = [
+        call.client.chats.get.return_value,
+        MagicMock(
+            said={
+                "sessions": [
+                    {"backend": backend, "ident": "linked"},
+                    {"backend": backend, "ident": "unrelated", "provider": "remote"},
+                ]
+            }
+        ),
+    ]
+    console = Console(call)
+    terminal = MagicMock()
+    console.terminal = terminal
+    console.line("/usage")
+    assert terminal.credits == "3.75 AIC (partial)"
+    text = terminal.console.print.call_args.args[0]
+    assert "Graph total · 3.75 AIC (partial)" in text
+    assert "330 tokens (partial)" in text
+    assert "R1 · 1.25 AIC" in text
+    assert "R2 · 1.25 AIC" in text
+    assert "shared · 1.25 AIC" in text
+    assert "B · 3.75 AIC · 330 tokens · 80.0% cached input" in text
+    assert "V1 · AIC unavailable" in text
+    assert "R2 budget · 1/5 steps" in text
 
 
 def test_graph(

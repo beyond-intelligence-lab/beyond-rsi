@@ -123,6 +123,7 @@ class Terminal:
         self.waits: dict[str, Notice] = {}
         self.shown: dict[str, Notice] = {}
         self.context = ""
+        self.credits = "AIC …"
         self.tools: deque[str] = deque(maxlen=8)
         self.calls = 0
         self.expanded = False
@@ -204,7 +205,8 @@ class Terminal:
             self.spinner,
             Text(words[-1600:]),
             Text(
-                f"A: {self.model}  ·  {self.status}  ·  Esc: interrupt A  ·  Enter: replace",
+                f"A: {self.model}  ·  {self.credits}  ·  {self.status}"
+                "  ·  Esc: interrupt A  ·  Enter: replace",
                 style="dim",
             ),
             _draft(*self.draft),
@@ -242,7 +244,7 @@ class Terminal:
         self, buffer: str, *, confirming: bool, pending: int, cursor: int | None = None
     ) -> Group:
         mode = "confirm y/n" if confirming else "ready  ·  Ctrl+J: newline"
-        fields = [f"A: {mode}  ·  {self.model}", self.status, self.graph]
+        fields = [f"A: {mode}  ·  {self.model}", self.credits, self.status, self.graph]
         if pending:
             fields.append(f"{pending} notifications")
         if self.context:

@@ -113,27 +113,58 @@ def planner_turn(
     return converse(client, repo, agent, prompt, chat)
 
 
-def totals(client: Client, refs: dict[str, str]) -> Data:
+def totals(
+    client: Client,
+    refs: dict[str, str],
+    *,
+    billing: Callable[[Data], Data] | None = None,
+) -> Data:
     """Deduplicate sessions across turns; never add context or cache to total tokens."""
     sessions: dict[str, Data] = {}
     missing: list[str] = []
     counts: dict[str, int] = {}
     for label, chat in refs.items():
         try:
-            records = snapshots(client, chat)
-        except (ValueError, OSError):
-            records = {}
-        if not records:
-            missing.append(label)
-        for key, row in records.items():
-            if key in sessions:
+            entries: list[Data] = client.chats.get(chat).said.get("sessions", [])
+        except (ValueError, OSError, RuntimeError):
+            entries = []
+        metered = False
+        for entry in entries:
+            ident = entry.get("ident")
+            if (
+                not ident
+                or entry.get("provider", "") not in ("", "local")
+                or entry.get("harness", "") not in ("", "local")
+            ):
                 continue
+            backend = entry.get("backend", "").partition("-")[0].casefold()
+            adapter = next(
+                (a for a in ADAPTERS.values() if a.name.casefold() == backend), None
+            )
+            if not adapter:
+                continue
+            key = f"{adapter.name}:{ident}"
+            if key in sessions:
+                metered |= bool(sessions[key]["counts"])
+                continue
+            try:
+                row = adapter.read(ident)
+            except (ValueError, OSError):
+                row = {}
+            cost = billing(entry) if billing else {}
+            if not row and not cost:
+                continue
+            metered |= bool(row.get("counts"))
             sessions[key] = {
                 "role": label,
                 "chat": chat,
-                "context": row["context"],
-                "counts": row["counts"],
+                "context": row.get("context", {}),
+                "counts": row.get("counts", {}),
+                "at": entry.get("at"),
+                **cost,
             }
-            for metric, value in row["counts"].items():
+            for metric, value in sessions[key]["counts"].items():
                 counts[metric] = counts.get(metric, 0) + value
+        if not metered:
+            missing.append(label)
     return {"native": counts, "sessions": sessions, "unavailable": missing}
