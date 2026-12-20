@@ -46,7 +46,8 @@ _BUDGET = re.compile(
 TOOLS = {
     "archive": "visit",
     "restore": "visit",
-    "explore": "message steps?",
+    "explore": "message steps? continuous? max_seconds? max_tokens?",
+    "stop": "",
     "steer": "message",
     "edge": "source target reason decision",
     "decide": "edge decision reason",
@@ -103,6 +104,7 @@ def enqueue(state: Row, events: list[Row], *, local_reviews: bool = False) -> No
             "published",
             "edge",
             "draining",
+            "finalizing",
             "ended",
             "visit",
             "decision",
@@ -163,12 +165,20 @@ def _budget(text: str, suggested: int | None) -> int:
     ):
         steps = suggested
     elif limits:
-        raise Refused("Specify one planning budget between 1 and 100 steps.")
+        raise Refused("Specify one positive decision budget.")
     else:
         steps = _DEFAULT_STEPS
-    if not 1 <= steps <= _DEFAULT_STEPS:
-        raise Refused("Expected 1 to 100 steps.")
+    if steps < 1:
+        raise Refused("Expected a positive decision budget.")
     return steps
+
+
+def _valid_field(name: str, value: object) -> bool:
+    if name in {"steps", "max_seconds", "max_tokens"}:
+        return type(value) is int and value > 0
+    if name == "continuous":
+        return isinstance(value, bool)
+    return isinstance(value, str)
 
 
 def _plan(raw: object, text: str) -> list[Row]:
@@ -188,12 +198,17 @@ def _plan(raw: object, text: str) -> list[Row]:
         if (
             not params.keys() <= {k.rstrip("?") for k in names}
             or any(k not in params for k in names if not k.endswith("?"))
-            or any(not isinstance(v, str) for k, v in params.items() if k != "steps")
-            or ("steps" in params and type(params["steps"]) is not int)
+            or any(not _valid_field(k, v) for k, v in params.items())
         ):
             raise Refused("Invalid action fields.")
         if op == "explore":
-            params["steps"] = _budget(text, params.get("steps"))
+            if params.get("continuous"):
+                if "steps" in params or _BUDGET.search(text):
+                    raise Refused(
+                        "Choose either a decision limit or continuous exploration."
+                    )
+            else:
+                params["steps"] = _budget(text, params.get("steps"))
         actions.append({"op": op, "params": params})
     return actions
 
@@ -205,6 +220,14 @@ def _summary(state: Row) -> str:
             "status",
             "steps",
             "limit",
+            "elapsed_seconds",
+            "max_seconds",
+            "tokens",
+            "max_tokens",
+            "finalization_calls",
+            "summary",
+            "checkpoint",
+            "finalization_error",
             "message",
             "guidance",
             "target",
@@ -434,10 +457,24 @@ class Console:
 
     def prepare(self, actions: list[Row]) -> bool:
         """Recheck B before displaying a plan and before acting on approval."""
+        if any(item["op"] == "stop" for item in actions):
+            self.operation = "stop"
+            run = self.rpc("status")["run"]
+            if len(actions) != 1 or run.get("status") not in {
+                "running",
+                "draining",
+                "finalizing",
+            }:
+                raise Refused(
+                    "Stop requires an active exploration and a separate confirmation."
+                )
+            if not self.guided_run or self.guided_run != run["run"]:
+                raise Refused("Exploration changed. Review /graph before stopping B.")
+            return False
         if not any(item["op"] in {"steer", "explore"} for item in actions):
             return False
         run = self.rpc("status")["run"]
-        if run.get("status") == "draining":
+        if run.get("status") in {"draining", "finalizing"}:
             raise Refused(
                 "B 已停止规划。请用 /pending 查看仍在等待的任务。"
                 if self.chinese
@@ -470,7 +507,7 @@ class Console:
                 item["params"]["steps"] = self.restart_steps
                 active = changed = True
             elif run.get("status") == "running":
-                if run["steps"] >= int(run["limit"]):
+                if run["limit"] != "continuous" and run["steps"] >= int(run["limit"]):
                     raise Refused(
                         "B 已用完规划步数。请等当前任务结束后再启动探索。"
                         if self.chinese
@@ -602,12 +639,15 @@ class Console:
             'return only {"view":"/graph"} or use /pending, /compare V1 V2 or /help. '
             "Use /research for evidence, metrics, proposals and storage "
             "as the view value. Substitute requested visit IDs. The client renders full data. "
-            "Fields are strings except steps (integer 1-100); ? optional. "
-            "Omit steps unless the user specifies a budget; the default is 100. "
+            "Fields are strings except steps, max_seconds, max_tokens (positive integers) "
+            "and continuous (boolean); ? optional. Omit limits unless requested. "
+            "Default 100 decisions; waits are free. Only for explicitly unlimited "
+            "exploration set continuous=true and omit steps. Stop ends the run, cancels "
+            "queued work and drains started jobs. Propose it alone; pause is reversible. "
             "Decision: selected/deferred/rejected. Only steer a running B with steps left. "
             f"Current policy: {self.policy}. Under b-only, B decides proposals "
             "unless a human already decided. Do not request approval for those paths. "
-            "For idle, limit, done, failed or interrupted B, propose explore to continue. "
+            "For idle, limit, stopped, done, failed or interrupted B, propose explore to continue. "
             "If globally paused, explain that approval or guidance alone will not resume "
             "work. Propose global resume only when explicitly requested. Answer only "
             "user-routed questions; use resolve for old blocked B questions. "
@@ -652,7 +692,7 @@ class Console:
         self.chinese = bool(re.search(r"[\u3400-\u9fff]", text + prose))
         self.guided_run = (
             state["run"].get("run", "")
-            if state["run"].get("status") == "running"
+            if state["run"].get("status") in {"running", "draining", "finalizing"}
             else ""
         )
         if any(item["op"] == "steer" for item in actions):

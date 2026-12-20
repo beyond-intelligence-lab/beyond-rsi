@@ -9,7 +9,7 @@ from rich.console import Group
 from rich.text import Text
 from rich.tree import Tree
 
-from hmz.cli.graph_views import proposals, run_label
+from hmz.cli.graph_views import budget_label, proposals, run_label
 
 type Row = dict[str, Any]
 
@@ -100,9 +100,9 @@ def diagram(state: Row, width: int) -> Group:
     header.append("  ·  B ")
     if run:
         header.append(f"{run['run']} ")
-    header.append("step limit reached" if mode == "limit" else mode)
+    header.append("budget limit reached" if mode == "limit" else mode)
     if run:
-        header.append(f"  ·  {run['steps']}/{run['limit']} steps")
+        header.append(f"  ·  {budget_label(run)}")
     title = Text(f"Visits {len(visits)}  ·  Paths {len(edges)}", style="bold")
     jobs: dict[str, list[str]] = defaultdict(list)
     active = 0
@@ -118,7 +118,14 @@ def diagram(state: Row, width: int) -> Group:
             "Approval / reply needed: " + ", ".join(pending) + "  ·  /pending\n",
             "bold yellow",
         )
-    if error := run.get("error") or run.get("last", {}).get("error"):
+    for field in ("summary", "checkpoint"):
+        if run.get(field):
+            notes.append(f"{field}: {run[field]}\n")
+    if (
+        error := run.get("error")
+        or run.get("finalization_error")
+        or run.get("last", {}).get("error")
+    ):
         notes.append("! B: " + _short(error) + "\n", "red")
     children: dict[str, list[str]] = defaultdict(list)
     for vid, visit in visits.items():

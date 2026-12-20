@@ -151,8 +151,9 @@ their scope, arguments and planning limits. Type `y`, `yes`, `是` or `确认`
 to execute, or `n`, `no`, `否` or `取消` to cancel. Case and surrounding
 whitespace are ignored. A typo or blank line keeps the plan pending.
 For machine-readable output use `hmz graph console GRAPH --json`.
-Console proposals default to **100 planning steps** unless you specify a
-budget (for example, `explore for 12 steps`). B can finish earlier. If B
+Console proposals default to **100 decisions** unless you specify a
+budget (for example, `explore for 300 steps`) or request continuous exploration.
+Check the limits shown before confirming. B can finish earlier. If B
 stops before you confirm guidance, starting a new exploration requires
 fresh confirmation. The console keeps the latest 20 errors, including
 the original error text, in `errors` in
@@ -365,7 +366,33 @@ hmz graph steer "$graph" "Follow E1, measure the result, verify and finish"
 
 Use actual edge IDs from `status`. `explore` returns immediately. Only the
 conductor and observer are specialized; queued jobs use the same agent spec
-in fresh sessions. The turn limit counts conductor calls, not job calls.
+in fresh sessions. New explorations count decisions, including invalid plans.
+Waiting and superseded plans consume no steps. Waiting suspends B until a
+relevant event or deadline; actual model calls still cost tokens. Historical
+runs keep their original turn counts.
+
+```sh
+hmz graph explore "$graph" "$agent" "Continue from recorded checkpoints" --continuous --max-seconds 7200 --max-tokens 500000
+hmz graph status "$graph"
+hmz graph stop "$graph"
+```
+
+`--continuous` replaces `--steps` and removes only the decision limit.
+B can finish, report a blocker or trip the invalid-plan safeguard.
+The optional elapsed-time and reported-token budgets are independent.
+Time includes pauses. Tokens include B, decisions, workers and verifiers
+in this run, not A. If the provider cannot report usage, a requested token
+budget stops dispatch with an error. All three limits stop new assignments
+but let queued and running jobs finish. Resume paused branches if needed.
+During `finalizing`, B has up to three additional calls to review the results,
+decide existing proposals under the current policy and record a summary and
+checkpoint. New work, verification, visits and edges are refused with budget
+feedback. Check `/graph` or `hmz graph status` for the handoff.
+These are soft caps: already issued work and finalization can exceed the
+time and token limits. Finalization tokens count toward reported usage,
+not decision steps. `stop` cancels queued work and skips further finalization;
+started jobs still finish. Use `pause` for a reversible hold.
+
 `pause GRAPH --visit V2` holds that branch without interrupting open turns;
 `resume GRAPH --visit V2` releases it. `status` needs no model. A stopped
 daemon leaves interrupted runs for inspection, not automatic replay.

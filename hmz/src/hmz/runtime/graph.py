@@ -130,11 +130,22 @@ def overview(events: list[Event], state: Event, *, live: bool) -> Event:
         kind, d = event["kind"], event["data"]
         if kind == "explore":
             run = {**d, "steps": 0, "guidance": []}
+            if "max_tokens" in d:
+                run["tokens"] = 0
             queue = {}
+        elif kind == "usage":
+            run["tokens"] = int(d["tokens"])
         elif kind == "steer":
             run["guidance"].append(d["message"])
         elif kind == "plan":
-            run.update(steps=run["steps"] + 1, last=d)
+            if run.get("status") == "finalizing" or d.get("phase") == "finalizing":
+                run["finalization_calls"] += 1
+            elif run.get("counting") != "decisions" or d["op"] not in {
+                "wait",
+                "superseded",
+            }:
+                run["steps"] += 1
+            run["last"] = d
         elif kind == "queued":
             queue[d["id"]] = {**d, "status": "queued"}
         elif kind == "started" and d.get("assignment") in queue:
@@ -147,10 +158,16 @@ def overview(events: list[Event], state: Event, *, live: bool) -> Event:
                     item["status"] = d["status"]
         elif kind == "draining":
             run.update(d)
+        elif kind == "finalizing":
+            run.pop("target", None)
+            run.update(d, finalization_calls=0)
         elif kind == "ended":
             run.pop("target", None)
             run.pop("reason", None)
+            run.pop("error", None)
             run.update(d)
+            if "elapsed_seconds" in d:
+                run["elapsed_seconds"] = int(d["elapsed_seconds"])
     for item in queue.values():
         job = state["jobs"].get(item.get("job"), {})
         for key in ("outcome", "reason", "checkpoint"):
@@ -158,7 +175,7 @@ def overview(events: list[Event], state: Event, *, live: bool) -> Event:
                 item[key] = job[key]
         if item["status"] == "waiting" and job.get("status") == "ready":
             item["status"] = "ready"
-    if run.get("status") in {"running", "draining"} and not live:
+    if run.get("status") in {"running", "draining", "finalizing"} and not live:
         run["status"] = "interrupted"
         for item in queue.values():
             if item["status"] in {"queued", "running"}:

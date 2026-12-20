@@ -13,6 +13,7 @@ type Row = dict[str, Any]
 
 _ACTIONS = {
     "explore": ("Start exploration with B", "让 B 开始探索"),
+    "stop": ("Stop B and cancel queued work", "停止 B 并取消未启动的任务"),
     "steer": ("Guide B", "向 B 发送指导"),
     "edge": ("Add a path", "添加研究路径"),
     "decide": ("Review a path", "决定研究路径"),
@@ -28,6 +29,9 @@ _ACTIONS = {
 _FIELDS = {
     "message": ("Message", "内容"),
     "steps": ("Max planning steps", "规划步数上限"),
+    "continuous": ("Unlimited decisions", "不限规划步数"),
+    "max_seconds": ("Time limit (seconds)", "时间上限 (秒)"),
+    "max_tokens": ("Token limit", "Token 上限"),
     "visit": ("Visit", "节点访问"),
     "source": ("From", "起点"),
     "target": ("To", "终点"),
@@ -84,6 +88,11 @@ def receipt(op: str, result: Row, *, chinese: bool, paused: bool = False) -> str
         return (
             f"B started exploration {result['run']}. Follow progress with /graph.",
             f"B 已启动探索 {result['run']}。输入 /graph 查看进度。",
+        )[lang]
+    if op == "stop":
+        return (
+            f"Stopping {result['run']}. Started jobs will finish.",
+            f"正在停止 {result['run']}。已启动的任务会继续收尾。",
         )[lang]
     if op == "resolve" and result.get("route"):
         return (f"Still waiting for {result['route']}", f"仍需 {result['route']} 答复")[
@@ -203,12 +212,36 @@ def run_label(run: Row) -> str:
     return mode
 
 
+def budget_label(run: Row) -> str:
+    """Use the same budget counters in plain and rich graph views."""
+    parts = [f"{run['steps']}/{run['limit']} steps"]
+    if "elapsed_seconds" in run:
+        elapsed = str(run["elapsed_seconds"])
+        if "max_seconds" in run:
+            elapsed += f"/{run['max_seconds']}"
+        parts.append(f"{elapsed}s")
+    if "max_tokens" in run:
+        parts.append(f"{run['tokens']}/{run['max_tokens']} tokens")
+    if run.get("reason"):
+        parts.append(run["reason"])
+    if "finalization_calls" in run:
+        parts.append(f"Finalization: {run['finalization_calls']} calls")
+    return " · ".join(parts)
+
+
 def _graph(state: Row) -> str:
     run = state["run"]
     mode = "paused" if state["paused"] else run_label(run)
     lines = [f"Graph r{state['revision']} | {mode}"]
+    if "limit" in run:
+        lines.append(budget_label(run))
     if run.get("error"):
         lines.append(f"B: {run['error']}")
+    lines.extend(
+        f"{field}: {run[field]}"
+        for field in ("summary", "checkpoint", "finalization_error")
+        if run.get(field)
+    )
     children: dict[str, list[str]] = {}
     labels: dict[str, str] = {}
     for key, visit in state["visits"].items():
@@ -331,7 +364,12 @@ def blockers(state: Row) -> dict[str, Notice]:
                 f"(checkpoint: {job['checkpoint']})",
             )
     status = run.get("status")
-    if status == "draining":
+    if status == "finalizing":
+        result[run["run"]] = Notice(
+            "STATUS",
+            f"{run['reason']} B is reviewing results. No new jobs will be issued.",
+        )
+    elif status == "draining":
         result[run["run"]] = Notice(
             "ERROR" if run["target"] == "failed" else "STATUS",
             f"Planning stopped: {run['reason']} Waiting for outstanding tasks "
@@ -339,13 +377,15 @@ def blockers(state: Row) -> dict[str, Notice]:
         )
     elif status in {"failed", "interrupted", "limit"}:
         message = f"Exploration stopped ({status}). Inspect /graph before starting another run."
-        if run.get("error"):
-            message += f"\n{run['error']}"
+        if detail := run.get("error") or run.get("reason"):
+            message += f"\n{detail}"
+        if run.get("finalization_error"):
+            message += f"\n{run['finalization_error']}"
         result[run["run"]] = Notice(
             "WARNING" if status == "limit" else "ERROR", message
         )
     elif status == "running" and not state["paused"]:
-        if run["steps"] >= int(run["limit"]):
+        if run["limit"] != "continuous" and run["steps"] >= int(run["limit"]):
             result[run["run"]] = Notice(
                 "WARNING",
                 "Planning budget exhausted. Waiting for outstanding tasks to finish.",

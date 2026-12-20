@@ -20,6 +20,7 @@ from hmz.cli import beyond
 from hmz.cli.graph_console import Console, Keyboard, interact
 from hmz.cli.graph_terminal import Terminal
 from hmz.cli.tree import Call
+from hmz.coganchor.agents.usage import ADAPTERS, CopilotUsage
 from tests.integration.doubles_core import AGENT, install
 
 pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("daemon")]
@@ -113,12 +114,12 @@ def test_graph(
         if view["run"]["message"] == "bad plans":
             if not view["run"]["steps"]:
                 return '{"op":"action","params":{"work":"V5"}}'
-            if view["run"]["steps"] == 1:
+            if view["run"]["steps"] == 1 and not view["run"]["guidance"]:
                 last = view["run"]["last"]
                 if "answer" in last or 'Set op to "work"' not in last["error"]:
                     return '{"op":"done"}'
                 return '```json\\n{"op":"wait"}\\n```'
-            if view["run"]["steps"] == 2:
+            if view["run"]["steps"] == 1:
                 return 'broken JSON'
             if "consecutive invalid plans" not in said:
                 return '{"op":"done"}'
@@ -279,12 +280,15 @@ def test_graph(
         deadline = time.monotonic() + 25
         while True:
             state = run("status")
-            if state["run"].get(field) == value:
+            row = state["run"].get("last", {}) if field == "op" else state["run"]
+            if row.get(field) == value:
                 return state
             assert time.monotonic() < deadline, state["run"]
             time.sleep(0.1)
 
-    waiting = until("steps", 1)["run"]["last"]
+    idle = until("op", "wait")["run"]
+    assert idle["steps"] == 0
+    waiting = idle["last"]
     assert waiting["op"] == "wait"
     assert json.loads(waiting["answer"]) == {"op": "action", "params": {"wait": ""}}
     run("explore", AGENT, "duplicate", "--steps", "1", refused=True)
@@ -298,10 +302,10 @@ def test_graph(
     assert stopped["steps"] == 1
     assert stopped["error"] == "Blocked: cannot continue"
     run("explore", AGENT, "bad plans", "--steps", "100")
-    assert until("steps", 2)["run"]["last"]["op"] == "wait"
+    assert until("op", "wait")["run"]["steps"] == 1
     run("steer", "retry")
     failed = until("status", "failed")
-    assert failed["run"]["steps"] == 7
+    assert failed["run"]["steps"] == 6
     assert "5 consecutive invalid plans" in failed["run"]["error"]
     assert failed["queue"] == {}
     assert failed["jobs"] == final["jobs"]
@@ -480,6 +484,141 @@ def test_graph(
     assert '"paused"' not in accepted
     assert run("status")["paused"]
     assert "foreground_output" in console("/usage\n/quit\n")
+
+
+def test_exploration_budgets_and_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            """def answer(said):
+    if said.startswith("Graph exploration"):
+        view = json.loads(said.split("State:\\n")[1])
+        if view["run"]["message"] == "meter" and view["run"]["guidance"]:
+            return '{"op":"work","params":{"visit":"V1","task":"over budget"}}'
+        if view["run"]["status"] == "finalizing":
+            if view["run"]["message"] == "stop finalization":
+                import time
+                time.sleep(1)
+                return '{"op":"done","params":{"summary":"discard me"}}'
+            if not view["queue"]:
+                return '{"op":"done","params":{"summary":"no jobs"}}'
+            item, = view["queue"].values()
+            if not view["run"]["finalization_calls"]:
+                return '{"op":"verify","params":{"visit":"V1","task":"not allowed"}}'
+            last = view["run"]["last"]
+            if "answer" in last or "budget is exhausted" not in last["error"]:
+                return '{"op":"wait"}'
+            return json.dumps(dict(op="done",params=dict(
+                summary=item["status"],checkpoint=item["summary"])))
+        if view["run"]["message"] == "queue" and not view["queue"]:
+            return '{"op":"work","params":{"visit":"V1","task":"queued"}}'
+        return '{"op":"wait"}'
+    if said.startswith("queued"):
+        return "result from queued work"
+""",
+        )
+    )
+
+    def run(op: str, *args: str, refused: bool = False) -> Any:
+        code = cli.main(["graph", op, "budget", *args, "--json"])
+        output = capsys.readouterr()
+        assert (code != 0) == refused, output
+        return None if refused else json.loads(output.out)
+
+    def until(status: str) -> Any:
+        deadline = time.monotonic() + 15
+        while True:
+            state = run("status")
+            current = state["run"]
+            if current["status"] == "failed" and status != "failed":
+                pytest.fail(str(current))
+            if (
+                current["status"] == status
+                or current.get("last", {}).get("op") == status
+            ):
+                return state
+            assert time.monotonic() < deadline, current
+            time.sleep(0.05)
+
+    run("init", str(repo))
+    run("visit", "sample", "test")
+    run("stop", refused=True)
+    run("explore", AGENT, "queue", "--steps", "2", "--continuous", refused=True)
+    run("pause", "--visit", "V1")
+    run("explore", AGENT, "queue", "--continuous")
+    active = until("wait")
+    assert active["run"]["limit"] == "continuous"
+    assert active["run"]["steps"] == 1
+    assert run("stop")["run"] == active["run"]["run"]
+    stopped = until("stopped")
+    assert not stopped["jobs"]
+    assert [t["status"] for t in stopped["queue"].values()] == ["cancelled"]
+    run("explore", AGENT, "queue", "--steps", "1")
+    assert until("draining")["run"]["target"] == "limit"
+    run("resume", "--visit", "V1")
+    reviewed = until("limit")
+    assert reviewed["run"]["steps"] == 1
+    assert reviewed["run"]["finalization_calls"] == 2
+    assert reviewed["run"]["summary"] == "worked"
+    assert reviewed["run"]["checkpoint"] == "result from queued work"
+    assert len(reviewed["queue"]) == len(reviewed["jobs"]) == 1
+    run("pause", "--visit", "V1")
+    run("explore", AGENT, "queue", "--continuous", "--max-seconds", "3")
+    assert until("draining")["run"]["target"] == "limit"
+    run("resume", "--visit", "V1")
+    assert until("limit")["run"]["checkpoint"] == "result from queued work"
+    run("pause")
+    run("explore", AGENT, "wait", "--steps", "301", "--max-seconds", "1")
+    timed = until("limit")["run"]
+    assert timed["steps"] == 0
+    assert timed["limit"] == "301"
+    assert timed["elapsed_seconds"] >= 1
+    assert "Time budget" in timed["reason"]
+    assert timed["summary"] == "no jobs"
+    run("explore", AGENT, "stop finalization", "--max-seconds", "1")
+    until("finalizing")
+    run("stop")
+    interrupted = until("stopped")["run"]
+    assert interrupted["finalization_calls"] == 1
+    assert interrupted["last"]["op"] == "superseded"
+    assert "summary" not in interrupted
+    run("resume")
+    run("explore", AGENT, "queue", "--max-tokens", "1000")
+    unavailable = until("failed")
+    assert not unavailable["queue"]
+    assert "Token usage unavailable" in unavailable["run"]["error"]
+    assert unavailable["run"]["limit"] == "100"
+
+    class Meter(CopilotUsage):
+        tokens = 10
+
+        def read(self, ident: str) -> dict[str, Any]:
+            return self.update({}, {"totalTokens": self.tokens})
+
+    meter = Meter()
+    monkeypatch.setitem(ADAPTERS, meter.name, meter)
+    run("explore", AGENT, "meter", "--continuous", "--max-tokens", "20")
+    assert until("wait")["run"]["tokens"] == 10
+    meter.tokens = 20
+    run("steer", "continue")
+    metered = until("limit")
+    usage = [
+        int(e["data"]["tokens"])
+        for e in run("history")["events"]
+        if e["seq"] > unavailable["revision"] and e["kind"] == "usage"
+    ]
+    assert usage[:2] == [10, 20]
+    # The two rejected attempts rotate B to a new metered session.
+    assert metered["run"]["tokens"] == 40
+    assert metered["run"]["steps"] == 0
+    assert "Token budget" in metered["run"]["reason"]
+    assert metered["run"]["finalization_calls"] == 3
+    assert "budget is exhausted" in metered["run"]["finalization_error"]
+    assert not metered["queue"]
 
 
 def test_gpu_planning_and_cancelled_jobs(

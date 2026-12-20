@@ -36,6 +36,20 @@ def snapshots(client: Client, chat: str) -> dict[str, Data]:
     return result
 
 
+def token_counts(client: Client, chat: str) -> dict[str, int]:
+    """Read cumulative session counters, without counting cache or reasoning twice."""
+    result: dict[str, int] = {}
+    for key, row in snapshots(client, chat).items():
+        counts = row["counts"]
+        total = counts.get("totalTokens")
+        if total is None and {"inputTokens", "outputTokens"} <= counts.keys():
+            total = counts["inputTokens"] + counts["outputTokens"]
+        if type(total) is not int or total < 0:
+            return {}
+        result[key] = total
+    return result
+
+
 def converse(
     client: Client,
     repo: str,

@@ -166,6 +166,60 @@ def test_guide_requires_fresh_approval_after_limit(tmp_path: Path) -> None:
         assert not console.actions
 
 
+def test_continuous_budget_confirmation_and_stop_are_run_scoped(tmp_path: Path) -> None:
+    call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
+    state: Row = {
+        "repo": "demo",
+        "revision": 1,
+        "paused": False,
+        "run": {},
+        "jobs": {},
+        "queue": {},
+        "visits": {},
+        "questions": {},
+        "edges": {},
+    }
+    call.client.call.return_value = state
+    params = {
+        "message": "continue",
+        "continuous": True,
+        "max_seconds": 60,
+        "max_tokens": 500,
+    }
+    with (
+        patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
+        patch("hmz.cli.graph_console.atomic.writes"),
+        patch("hmz.cli.graph_console.converse") as ask,
+        patch("hmz.cli.graph_console.snapshots", return_value={}),
+        patch("hmz.cli.graph_console.native", return_value=True),
+    ):
+        console = Console(call)
+        ask.return_value = (
+            json.dumps({"actions": [{"op": "explore", "params": params}]}),
+            "a",
+        )
+        console.line("continue without a decision limit for 60 seconds and 500 tokens")
+        assert console.actions == [{"op": "explore", "params": params}]
+        console.line("yes")
+        call.client.call.assert_called_with(
+            "graph.explore", {"graph": "demo", "agent": call.agent, **params}
+        )
+        state["run"] = {
+            "run": "R2",
+            "status": "running",
+            "limit": "continuous",
+            "steps": 300,
+        }
+        ask.return_value = ('{"actions":[{"op":"stop"}]}', "a")
+        console.line("stop")
+        assert console.actions == [{"op": "stop", "params": {}}]
+        state["run"]["run"] = "R3"
+        call.client.call.reset_mock()
+        console.line("yes")
+        call.client.call.assert_called_once_with("graph.status", {"graph": "demo"})
+        assert not console.actions
+
+
 def test_replaced_run_and_original_error_history(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
     call.client.call.return_value = {"repo": "demo", "revision": 10, "questions": {}}

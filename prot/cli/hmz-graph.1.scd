@@ -13,7 +13,10 @@ hmz-graph - manage research visits and verified results
 
 *hmz graph show* _GRAPH_
 
-*hmz graph explore* _GRAPH_ _AGENT_ _MESSAGE_ *--steps* _N_
+*hmz graph explore* _GRAPH_ _AGENT_ _MESSAGE_ [*--steps* _N_ | *--continuous*]
+\[*--max-seconds* _N_] [*--max-tokens* _N_]
+
+*hmz graph stop* _GRAPH_
 
 *hmz graph status* _GRAPH_
 
@@ -62,15 +65,16 @@ hmz-graph - manage research visits and verified results
 # DESCRIPTION
 
 console is a local line-oriented session with A. Natural language reads
-graph state and can propose explore, steer, edge, decide, pause, resume,
+graph state and can propose explore, stop, steer, edge, decide, pause, resume,
 answer, resolve, archive, restore and publish. Only a separate y, yes, 是
 or 确认 confirms a displayed write plan. n, no, 否 or 取消 cancels it.
 Ignore case and surrounding whitespace. Blank or unrecognized answers
 leave the plan pending and prompt again without executing anything.
 Plans run in order and stop on error without rollback.
-Console exploration proposals default to 100 conductor turns unless the
-user specifies a budget. Guidance requires an active exploration with
-turns remaining. Starting another exploration requires a new confirmation;
+Console exploration proposals default to 100 decisions unless the user
+specifies another budget or continuous exploration. Stop requires a
+separate confirmation for the same active run. Guidance requires an
+active exploration with budget remaining. Starting another exploration requires a new confirmation;
 approval to guide a run never authorizes starting a replacement.
 Background reports are read-only: after five seconds idle, human decisions
 precede failures and blocked decisions, then progress, FIFO within a class.
@@ -255,13 +259,16 @@ recover marks an orphaned running job failed only after its chat is known
 to have stopped; never retries it. show includes feedback and questions.
 
 explore returns a run ID and status immediately. One exploration per graph
-runs in the local daemon for at most N conductor turns. Each turn can
+runs in the local daemon. Each turn can
 propose an edge, decide an unclaimed edge, create a visit, queue work or
 verification using the same agent specification, wait for change or finish.
 An unambiguous wrapped wait or done with an empty value is treated as
 wait or done, never as a write. An explicit blocked reason in done stops
 planning as failed, not completed. String arguments are not inferred for writes.
-Invalid plans count against the budget. The next turn receives correction
+New explorations count decisions, including invalid plans, not accepted
+waits or superseded turns. Wait suspends B until relevant graph changes
+or a deadline, not chat startup or usage events. Legacy runs retain their
+original turn counts. The next turn after an invalid plan receives correction
 without repeating the malformed action in the state summary.
 After two consecutive invalid plans B retries in a fresh session without
 resetting the failure count or step budget.
@@ -276,6 +283,25 @@ While assignments drain, status reports draining with the intended final
 status and any failure reason. Planning has stopped: steer and new explore
 requests are refused, but resume and pending decisions remain available.
 An interrupted daemon does not replay assignments. Inspect before restarting.
+
+stop ends an active exploration, including while paused, draining or finalizing. It
+discards outstanding plans, cancels queued assignments and lets started
+jobs finish. Returns run and status draining; final status stopped.
+It does not pause the graph or cancel unrelated jobs. An idle graph refuses stop.
+Decision, time and token limits stop new assignments, not already queued
+or running work. After those assignments settle, status changes to
+finalizing. B receives their results and the limit reason and may make
+at most three additional calls to decide existing proposals under the
+current policy or finish with a summary and checkpoint. New work, verify,
+visit or edge requests are refused with budget feedback, never queued.
+These calls count toward metered tokens but not decision steps. No new
+exploration or steering during finalization. Final status is limit; stop
+discards pending finalization. An unavailable requested meter fails closed.
+Time and token limits are soft; in-flight calls, queued work and finalization
+can overshoot. Status includes steps, limit (continuous or a decimal string),
+elapsed_seconds, configured max_seconds and max_tokens, tokens when metered,
+the reason for a budget or manual stop and, when applicable, finalization_calls,
+summary, checkpoint and finalization_error.
 
 status returns revision, paused, run, nodes, visits, edges, jobs, questions
 and queue. Nodes group visits by name. steer records human guidance for
@@ -296,7 +322,19 @@ without undoing existing visits. Both wake a waiting conductor.
 	edges. Nested pauses remain independent. Does not abort running turns.
 
 *--steps* _N_
-	Positive conductor turn limit, at most 100.
+	Positive decision budget for explore (default 100). For run,
+	positive conductor turn limit, at most 100.
+
+*--continuous*
+	Explore without a decision cap until completion, stop, another
+	limit or failure. Mutually exclusive with --steps.
+
+*--max-seconds* _N_
+	Positive elapsed seconds since exploration started, including pauses.
+
+*--max-tokens* _N_
+	Positive total reported tokens at turn boundaries for this run's
+	conductor, decision, work and verification sessions. No estimates.
 
 *--watch*
 	Keep observing until interrupted; emit JSON lines on graph changes,

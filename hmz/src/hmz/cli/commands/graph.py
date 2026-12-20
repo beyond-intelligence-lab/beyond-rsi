@@ -22,6 +22,8 @@ def _run(call: Call) -> None:
         for name in ("graph", *_args[command])
         if getattr(call, name) is not None
     }
+    if command == "explore" and not params.get("continuous"):
+        params.pop("continuous", None)
     result = call.client.graphs.request(command, params)
     call.answers(result, [json.dumps(result, ensure_ascii=False)])
 
@@ -195,7 +197,8 @@ def _step(
 _args = {
     "archive": ("visit",),
     "restore": ("visit",),
-    "explore": ("agent", "message", "steps"),
+    "explore": ("agent", "message", "steps", "continuous", "max_seconds", "max_tokens"),
+    "stop": (),
     "steer": ("message",),
     "status": (),
     "decide": ("edge", "decision", "reason"),
@@ -220,6 +223,7 @@ _examples = {
     "archive": "V1",
     "restore": "V1",
     "explore": 'claude/sonnet "Explore alternatives" --steps 8',
+    "stop": "",
     "steer": '"Focus on memory traffic"',
     "decide": 'E1 selected "Prioritize latency"',
     "status": "",
@@ -243,7 +247,8 @@ _examples = {
 _summary = {
     "archive": "verify a patch and release the visit worktree",
     "restore": "restore an archived visit worktree",
-    "explore": "start bounded exploration in the daemon",
+    "explore": "start a budgeted or continuous exploration in the daemon",
+    "stop": "stop planning, cancel queued work and drain started jobs",
     "steer": "guide the active exploration",
     "decide": "choose a path for future visits",
     "status": "inspect exploration and pending work",
@@ -270,6 +275,7 @@ _fields = {
     "archive": "visit digest bytes storage tree",
     "restore": "visit digest bytes storage",
     "explore": "run status",
+    "stop": "run status",
     "steer": "run message",
     "decide": "edge decision reason by",
     "status": "revision paused run nodes visits edges jobs questions queue",
@@ -314,12 +320,19 @@ def _arg(name: str, op: str = "") -> Arg:
         )
     if name == "visit" and op in {"pause", "resume"}:
         return Arg(("--visit",), "scope to this branch", metavar="VISIT")
-    if name == "steps":
+    if name == "continuous":
         return Arg(
-            ("--steps",),
-            "maximum conductor turns",
+            ("--continuous",), "explore without a decision limit instead of --steps"
+        )
+    if name in {"steps", "max_seconds", "max_tokens"}:
+        return Arg(
+            ("--" + name.replace("_", "-"),),
+            {
+                "steps": "maximum decisions (default 100; waits are free)",
+                "max_seconds": "elapsed time limit in seconds, including pauses",
+                "max_tokens": "reported token limit across exploration sessions",
+            }[name],
             kind=int,
-            required=True,
             metavar="N",
         )
     if name in {"after", "conductor"}:

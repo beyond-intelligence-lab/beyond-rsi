@@ -550,6 +550,24 @@ def test_reconcile_measurement_without_reopening_a_job() -> None:
     assert reconciliation(events, state) == []
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"), [({}, 4), ({"counting": "decisions"}, 2)]
+)
+def test_decision_budget_preserves_legacy_replay(
+    mode: dict[str, str], expected: int
+) -> None:
+    events: list[Event] = [
+        {
+            "seq": 1,
+            "kind": "explore",
+            "data": {"run": "R1", "status": "running", **mode},
+        }
+    ]
+    for op in ("wait", "superseded", "work", "invalid"):
+        events.append({"seq": len(events) + 1, "kind": "plan", "data": {"op": op}})
+    assert overview(events, project(events), live=True)["run"]["steps"] == expected
+
+
 def test_nested_branch_holds_and_interrupted_queue() -> None:
     events: list[Event] = []
 

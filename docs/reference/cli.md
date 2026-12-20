@@ -3679,7 +3679,8 @@ hmz graph direct GRAPH AGENT MESSAGE [options]
 hmz graph run GRAPH AGENT MESSAGE --steps N [options]
 hmz graph archive GRAPH VISIT
 hmz graph restore GRAPH VISIT
-hmz graph explore GRAPH AGENT MESSAGE --steps N
+hmz graph explore GRAPH AGENT MESSAGE [options]
+hmz graph stop GRAPH
 hmz graph steer GRAPH MESSAGE
 hmz graph status GRAPH
 hmz graph decide GRAPH EDGE DECISION REASON
@@ -3864,10 +3865,10 @@ The result as JSON.
 
 ### hmz graph explore
 
-Start bounded exploration in the daemon.
+Start a budgeted or continuous exploration in the daemon.
 
 ```text
-hmz graph explore GRAPH AGENT MESSAGE --steps N
+hmz graph explore GRAPH AGENT MESSAGE [options]
 ```
 
 | Argument or option | What it is |
@@ -3875,11 +3876,37 @@ hmz graph explore GRAPH AGENT MESSAGE --steps N
 | `GRAPH` | Graph. |
 | `AGENT` | Agent. |
 | `MESSAGE` | Message. |
-| `--steps N` | Maximum conductor turns. |
+| `--steps N` | Maximum decisions (default 100; waits are free). |
+| `--continuous` | Explore without a decision limit instead of --steps. |
+| `--max-seconds N` | Elapsed time limit in seconds, including pauses. |
+| `--max-tokens N` | Reported token limit across exploration sessions. |
 
 | Example | What it does |
 | --- | --- |
-| `hmz graph explore demo claude/sonnet "Explore alternatives" --steps 8` | Start bounded exploration in the daemon. |
+| `hmz graph explore demo claude/sonnet "Explore alternatives" --steps 8` | Start a budgeted or continuous exploration in the daemon. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `run` | `string` | Run. |
+| `status` | `string` | Status. |
+
+### hmz graph stop
+
+Stop planning, cancel queued work and drain started jobs.
+
+```text
+hmz graph stop GRAPH
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph stop demo` | Stop planning, cancel queued work and drain started jobs. |
 
 The result as JSON.
 

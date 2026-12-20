@@ -8,7 +8,7 @@
   "properties": {
     "seq": {"type":"integer", "minimum":1},
     "at": {"type":"number", "description":"Unix seconds"},
-    "kind": {"enum":["init","configure","visit","edge","pause","resume","started","chat","finished","failed","published","feedback","question","decision","escalated","blocked","explore","steer","decide","plan","queued","settled","draining","ended","archive","restore","reconciled"]},
+    "kind": {"enum":["init","configure","visit","edge","pause","resume","started","chat","finished","failed","published","feedback","question","decision","escalated","blocked","explore","steer","decide","plan","queued","settled","draining","ended","archive","restore","reconciled","usage","finalizing"]},
     "data": {"type":"object", "additionalProperties":{"type":"string"},
       "properties":{
         "from_job":{"type":"string","pattern":"^J[1-9][0-9]*$"},
@@ -22,7 +22,7 @@
     "required":["status","target","reason"],
     "properties":{
       "status":{"const":"draining"},
-      "target":{"enum":["done","limit","failed"]},
+      "target":{"enum":["done","limit","failed","stopped"]},
       "reason":{"type":"string","minLength":1}
     }
   }}},

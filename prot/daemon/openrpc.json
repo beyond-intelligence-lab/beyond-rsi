@@ -9253,8 +9253,8 @@
     },
     {
       "name": "graph.explore",
-      "summary": "Start one daemon-local bounded exploration per graph. With configured GPUs, B must specify devices for every work and verify action; omission is an invalid plan with corrective feedback.",
-      "description": "Start one daemon-local bounded exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. Proposals start deferred. Under b-only B decides unclaimed proposals separately with a reason instead of waiting for human selection. Otherwise proposals require human selection. Workers cannot approve proposals. An unambiguous wrapped wait or done with an empty value is wait or done, never a write. An explicit blocked reason in done stops planning as failed. Invalid plans consume steps and receive corrective feedback without the malformed action in the state summary. After two consecutive invalid plans retry in a fresh session without resetting counters. Five consecutive invalid plans stop planning and end the run as failed after assignments drain. Accepted plans reset the count; superseded plans do not count as errors. No new exploration while draining.",
+      "summary": "Start one daemon-local exploration per graph. With configured GPUs, B must specify devices for every work and verify action; omission is an invalid plan with corrective feedback.",
+      "description": "Start one daemon-local exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. Proposals start deferred. Under b-only B decides unclaimed proposals separately with a reason instead of waiting for human selection. Otherwise proposals require human selection. Workers cannot approve proposals. An unambiguous wrapped wait or done with an empty value is wait or done, never a write. An explicit blocked reason in done stops planning as failed. Invalid plans consume steps and receive corrective feedback without the malformed action in the state summary. After two consecutive invalid plans retry in a fresh session without resetting counters. Five consecutive invalid plans stop planning and end the run as failed after assignments drain. Accepted plans reset the count; superseded plans do not count as errors. No new exploration while draining.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9280,12 +9280,19 @@
         },
         {
           "name": "steps",
-          "required": true,
-          "schema": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          }
+          "schema": {"type":"integer","minimum":1,"default":100,"description":"Decision limit unless continuous. Accepted waits and superseded turns are free. Invalid plans count. Wait for relevant graph changes or deadline, not chat startup or usage events."}
+        },
+        {
+          "name":"continuous",
+          "schema":{"type":"boolean","default":false,"description":"No decision limit until done, stop, failure or other budget. True with steps is refused (400)."}
+        },
+        {
+          "name":"max_seconds",
+          "schema":{"type":"integer","minimum":1,"description":"Elapsed seconds including pauses. All limits prevent new assignments but allow queued and started jobs to settle. In-flight calls, queued work and finalization may overshoot."}
+        },
+        {
+          "name":"max_tokens",
+          "schema":{"type":"integer","minimum":1,"description":"Soft limit on total reported tokens at turn boundaries for this exploration's conductor, decisions, work and verification sessions. Unavailable usage stops dispatch and ends failed."}
         },
         {
           "name": "idem",
@@ -9327,6 +9334,28 @@
         "scope": "never"
       },
       "x-hmz-writes": true
+    },
+    {
+      "name": "graph.stop",
+      "summary": "End an active exploration, including while paused, draining or finalizing.",
+      "description": "Discard pending plans, cancel queued assignments and drain started jobs to stopped. Leave graph pauses and unrelated jobs unchanged. Unknown or idle graph: 400.",
+      "paramStructure":"by-name",
+      "params":[
+        {"name":"graph","required":true,"schema":{"type":"string"}},
+        {"name":"idem","schema":{"$ref":"#/components/schemas/Idem"}}
+      ],
+      "result":{"name":"stop","schema":{"type":"object","required":["run","status"],"properties":{"run":{"type":"string"},"status":{"type":"string","enum":["draining"]}}}},
+      "errors":[
+        {"$ref":"#/components/errors/InvalidRequest"},
+        {"$ref":"#/components/errors/InvalidParams"},
+        {"$ref":"#/components/errors/InternalError"},
+        {"$ref":"#/components/errors/Cancelled"},
+        {"$ref":"#/components/errors/TooLarge"},
+        {"$ref":"#/components/errors/NotFound"},
+        {"$ref":"#/components/errors/Refused"}
+      ],
+      "x-hmz-reach":{"scope":"never"},
+      "x-hmz-writes":true
     },
     {
       "name": "graph.doctor",
@@ -9383,7 +9412,7 @@
     {
       "name": "graph.status",
       "summary": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. Jobs and assignments expose reported outcome, reason and checkpoint separately from status; absence means unknown. Jobs include commands when recorded. B repairs prerequisites before retrying blocked work.",
-      "description": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. New assignments and jobs include devices; running jobs hold their resolved devices. Blocked assignments include waiting_for with the reason and, for device conflicts, the holder or earlier request. While outstanding assignments drain after planning stops, run.status is draining with target (done, limit or failed), reason and any error. Pending decisions and resume remain available. Interrupted runs require inspection. Unknown graph, invalid input or conflicting state: 400. Includes unverified reports in jobs, proposals in edges, storage metadata in visits and patches (integer count, bytes and limit on disk).",
+      "description": "Return revision, paused, run, nodes grouped by name, visits, edges, jobs, questions and queue. Run includes steps (legacy runs retain turn counts), limit (decimal string or continuous), elapsed_seconds, configured max_seconds and max_tokens, tokens when metered, and reason for budget or manual stop. New assignments and jobs include devices; running jobs hold their resolved devices. Blocked assignments include waiting_for with the reason and, for device conflicts, the holder or earlier request. While outstanding assignments drain after planning stops, run.status is draining with target (done, limit, stopped or failed), reason and any error. At any budget limit, after already queued and running jobs settle, status finalizing permits up to three additional conductor calls to review results, decide existing proposals under current policy or finish with optional summary and checkpoint. Reject new work, verify, visit and edge actions with budget feedback. No steering or new exploration. Record finalization_calls and any summary, checkpoint or finalization_error. Continue token accounting without charging steps. Finish as limit unless stopped or metering fails. Cancelled queued assignments have status cancelled. Pending decisions and resume remain available. Interrupted runs require inspection. Unknown graph, invalid input or conflicting state: 400. Includes unverified reports in jobs, proposals in edges, storage metadata in visits and patches (integer count, bytes and limit on disk).",
       "paramStructure": "by-name",
       "params": [
         {

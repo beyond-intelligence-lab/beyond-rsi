@@ -19,6 +19,7 @@ class Graphs(Family):
             "doctor",
             "device",
             "explore",
+            "stop",
             "status",
             "steer",
             "decide",
