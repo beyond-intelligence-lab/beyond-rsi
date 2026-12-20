@@ -10,19 +10,72 @@ import pytest
 
 from hmz.runtime.graph import Event, admit, overview, project, verdict
 from hmz.runtime.graph_pool import Pool, profile
+from hmz.runtime.graph_reconciliation import reconciliation
+from hmz.runtime.graph_reply import decision, record
 from hmz.runtime.graph_research import measurement_fields, report_fields
 
 
-def test_measurement_must_be_one_complete_final_record() -> None:
+def test_measurement_must_be_one_complete_record() -> None:
     assert measurement_fields("PASS abc\nordinary review") == {}
     marker = 'HMZ_MEASURE: {"protocol":"v1","metrics":{"ms":2},"evidence":"trace"}'
+    assert "measurement" in measurement_fields(f"Review\nPASS abc\n{marker}\nDetails")
     for item in (
         marker + "\n" + marker,
-        marker + "\nextra",
+        marker + '\n\n{"metrics":{"ms":900}}',
+        marker + " extra",
         marker.replace("2", "NaN"),
     ):
         with pytest.raises(ValueError, match=r"measurement|validation error"):
             measurement_fields("PASS abc\n" + item)
+
+
+@pytest.mark.parametrize("separator", [" ", "\n"])
+def test_measurement_fence_cannot_hide_a_conflict(separator: str) -> None:
+    answer = (
+        f"PASS abc\nHMZ_MEASURE:{separator}```json\n"
+        '{"protocol":"v1","metrics":{"ms":2},"evidence":"trace"}\n```'
+    )
+    assert "measurement" in measurement_fields(answer)
+    assert verdict("abc", answer) == "verified"
+    assert verdict("abc", answer + "\nFAIL: regression") == "rejected"
+    with pytest.raises(ValueError, match="Expected one"):
+        measurement_fields(answer + "\nHMZ_MEASURE: {}")
+    with pytest.raises(ValueError, match="only one"):
+        measurement_fields(answer + "\n{}")
+
+
+def test_inline_code_cannot_decide_or_hide_the_next_verdict() -> None:
+    example = "Example: ``one ` tick\nPASS abc\nHMZ_ANSWER: yes\n``"
+    assert verdict("abc", example) == "rejected"
+    assert record(example) == ("", "")
+    assert verdict("abc", example + "\nPASS abc") == "verified"
+    assert verdict("abc", "PASS abc\n`example\nFAIL\n`") == "verified"
+
+
+@pytest.mark.parametrize(
+    "answer", ["ABSTAIN: unsure", "HMZ_ANSWER: abstain\nNeed human input."]
+)
+def test_explained_abstention_is_not_a_decision(answer: str) -> None:
+    with pytest.raises(ValueError, match="abstained"):
+        decision(answer)
+
+
+def test_decisions_skip_examples_and_refuse_conflicts() -> None:
+    assert record("> HMZ_ASK: old\n\nProgress\nHMZ_ASK: precision?") == (
+        "ASK",
+        "precision?",
+    )
+    assert record("```text\nHMZ_ANSWER: example\n```\nHMZ_ANSWER: FP32") == (
+        "ANSWER",
+        "FP32",
+    )
+    for answer in (
+        "HMZ_ANSWER: a\nHMZ_ANSWER: b",
+        "PASS abc\nHMZ_ASK: which?",
+        "HMZ_ASK: a\nHMZ_RESULT: {}",
+    ):
+        with pytest.raises(ValueError, match="Expected one"):
+            record(answer)
 
 
 def test_research_reports_are_bounded_and_deduplicated() -> None:
@@ -45,6 +98,15 @@ def test_research_reports_are_bounded_and_deduplicated() -> None:
     }
     edges = {"E1": {"source": "V1", "target": "split"}}
     result = report_fields("HMZ_RESULT: " + json.dumps(report), job, edges)
+    wrapped = (
+        "Progress\nHMZ_RESULT:\n```json\n"
+        + json.dumps(report, indent=2)
+        + "\n```\nNotes"
+    )
+    assert report_fields(wrapped, job, edges) == result
+    assert report_fields("> HMZ_RESULT: {}", job, edges) == {}
+    with pytest.raises(ValueError, match="Duplicate"):
+        report_fields('HMZ_RESULT: {"metrics":{}, "metrics":{}}', job, edges)
     assert json.loads(result["report"])["metrics"] == {"ms": 0}
     assert [
         (e["edge"], e["target"], e["decision"]) for e in json.loads(result["proposals"])
@@ -93,6 +155,69 @@ def test_exclusive_gpu_and_drift(
             pool.acquire("retry", spec)
 
 
+@pytest.mark.parametrize(
+    "conflict", ["published", "archive", "later", "candidate", "verdict"]
+)
+def test_reconciliation_never_promotes_conflicting_evidence(conflict: str) -> None:
+    commit = "a" * 40
+    job = {"job": "J1", "visit": "V1", "candidate": commit, "role": "verify"}
+    result = {**job, "status": "rejected", "answer": f"Review\nPASS {commit}"}
+    events: list[Event] = [
+        {"seq": 1, "kind": "init", "data": {}},
+        {"seq": 2, "kind": "visit", "data": {"visit": "V1"}},
+        {"seq": 3, "kind": "started", "data": job},
+        {"seq": 4, "kind": "finished", "data": result},
+    ]
+    if conflict == "candidate":
+        result["candidate"] = "b" * 40
+    elif conflict == "verdict":
+        result.update(status="verified", answer=f"PASS {commit}\n**FAIL**")
+    elif conflict == "later":
+        events.extend(
+            [
+                {"seq": 5, "kind": "started", "data": {**job, "job": "J2"}},
+                {
+                    "seq": 6,
+                    "kind": "finished",
+                    "data": {**result, "job": "J2", "answer": "FAIL"},
+                },
+            ]
+        )
+    else:
+        events.append(
+            {"seq": 5, "kind": conflict, "data": {"visit": "V1", "storage": "archived"}}
+        )
+    [item] = reconciliation(events, project(events))
+    assert item["change"] == "inspect"
+    assert item["job"] == "J1"
+
+
+def test_reconcile_measurement_without_reopening_a_job() -> None:
+    commit = "a" * 40
+    job = {"job": "J1", "visit": "V1", "candidate": commit, "role": "verify"}
+    answer = (
+        f"PASS {commit}\n"
+        'HMZ_MEASURE: {"protocol":"p","evidence":"trace","metrics":{"ms":4}}'
+    )
+    events: list[Event] = [
+        {"seq": 1, "kind": "init", "data": {}},
+        {"seq": 2, "kind": "visit", "data": {"visit": "V1"}},
+        {"seq": 3, "kind": "started", "data": job},
+        {
+            "seq": 4,
+            "kind": "finished",
+            "data": {**job, "status": "verified", "answer": answer},
+        },
+    ]
+    [item] = reconciliation(events, project(events))
+    assert item["change"] == "measurement"
+    events.append({"seq": 5, "kind": "reconciled", "data": item})
+    state = project(events)
+    assert state["visits"]["V1"]["status"] == "verified"
+    assert json.loads(state["jobs"]["J1"]["measurement"])["metrics"] == {"ms": 4}
+    assert reconciliation(events, state) == []
+
+
 def test_nested_branch_holds_and_interrupted_queue() -> None:
     events: list[Event] = []
 
@@ -111,6 +236,8 @@ def test_nested_branch_holds_and_interrupted_queue() -> None:
     assert project(events)["visits"]["V2"]["held"] == "V2"
     record("explore", run="R8", status="running")
     record("queued", id="T9", visit="V2")
+    record("draining", status="draining", target="failed", reason="invalid plans")
+    assert overview(events, project(events), live=True)["run"]["status"] == "draining"
     state = overview(events, project(events), live=False)
     assert state["nodes"] == {"N": ["V1", "V2"]}
     assert state["run"]["status"] == state["queue"]["T9"]["status"] == "interrupted"
@@ -149,8 +276,31 @@ def test_concurrency_and_replay() -> None:
 
 
 @pytest.mark.parametrize(
-    "reply", ["", "PASS", "PASS old", "FAIL\nPASS new", "PASS new-ish"]
+    "reply",
+    [
+        "",
+        "PASS",
+        "PASS old",
+        "FAIL\nPASS new",
+        "PASS new-ish",
+        "PASS new\nFAIL: regression",
+        "PASS new\n\nFAIL\n---\nRegression",
+        "PASS new\n\nFAIL\n===",
+        "PASS new\n**FAIL**: regression",
+        "PASS new\n**FAIL: regression**",
+        "PASS new\n\n# FAIL",
+        "PASS new\n### _FAIL_: regression",
+        "**PASS new**",
+        "# PASS new",
+        "PASS new\nPASS new",
+        "PASS old\nPASS new",
+        "> PASS new",
+        "```\nPASS new\n```",
+        "    PASS new",
+        "Example: PASS new",
+    ],
 )
 def test_no_implicit_acceptance(reply: str) -> None:
     assert verdict("new", reply) == "rejected"
     assert verdict("new", "PASS new\nproof") == "verified"
+    assert verdict("new", "Checking evidence.\nPASS new\nproof") == "verified"

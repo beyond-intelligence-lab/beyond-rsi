@@ -8,7 +8,7 @@
   "properties": {
     "seq": {"type":"integer", "minimum":1},
     "at": {"type":"number", "description":"Unix seconds"},
-    "kind": {"enum":["init","configure","visit","edge","pause","resume","started","chat","finished","failed","published","feedback","question","decision","escalated","blocked","explore","steer","decide","plan","queued","settled","ended","archive","restore"]},
+    "kind": {"enum":["init","configure","visit","edge","pause","resume","started","chat","finished","failed","published","feedback","question","decision","escalated","blocked","explore","steer","decide","plan","queued","settled","draining","ended","archive","restore","reconciled"]},
     "data": {"type":"object", "additionalProperties":{"type":"string"},
       "properties":{
         "from_job":{"type":"string","pattern":"^J[1-9][0-9]*$"},
@@ -16,5 +16,31 @@
         "measurement":{"type":"string","contentMediaType":"application/json","contentSchema":{"$ref":"graph-measurement.schema.json"}}
       }
     }
+  },
+  "if": {"properties":{"kind":{"const":"draining"}}},
+  "then": {"properties":{"data":{
+    "required":["status","target","reason"],
+    "properties":{
+      "status":{"const":"draining"},
+      "target":{"enum":["done","limit","failed"]},
+      "reason":{"type":"string","minLength":1}
+    }
+  }}},
+  "else": {
+    "if": {"properties":{"kind":{"const":"reconciled"}}},
+    "then": {"properties":{"data":{
+      "required":["job","visit","source","change"],
+      "properties":{
+        "job":{"pattern":"^J[1-9][0-9]*$"},
+        "visit":{"pattern":"^V[1-9][0-9]*$"},
+        "source":{"pattern":"^[1-9][0-9]*$"},
+        "change":{"enum":["report","verify","measurement"]}
+      },
+      "oneOf":[
+        {"properties":{"change":{"const":"report"}},"required":["report","proposals"]},
+        {"properties":{"change":{"const":"verify"},"status":{"const":"verified"}},"required":["candidate","status"]},
+        {"properties":{"change":{"const":"measurement"}},"required":["candidate","measurement"]}
+      ]
+    }}}
   }
 }

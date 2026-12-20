@@ -9078,7 +9078,7 @@
     {
       "name": "graph.resolve",
       "summary": "Retry a pending B question in a fresh read-only chat.",
-      "description": "Retry a pending B question in a fresh read-only chat. Returns question, by and reply when answered; otherwise question and route (user on b-first fallback, B on b-only). Unknown graph, invalid input or conflicting state: 400.",
+      "description": "Retry a pending B question in a fresh read-only chat. Accept one nonempty HMZ_ANSWER: on an unquoted top-level line outside inline and block code, including after prose. ABSTAIN with an explanation, including after HMZ_ANSWER:, is abstention. Blocked and escalated events retain the original answer and error. Returns question, by and reply when answered; otherwise question and route (user on b-first fallback, B on b-only). Unknown graph, invalid input or conflicting state: 400.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9134,6 +9134,60 @@
       "x-hmz-reach": {
         "scope": "never"
       },
+      "x-hmz-writes": true
+    },
+    {
+      "name": "graph.reconciliation",
+      "summary": "Preview missed graph results without executing tasks.",
+      "description": "Reparse recorded job replies at the current revision without writes or model calls. Items identify job, visit and source event number (decimal string); change is report, verify, measurement or inspect. Report and proposals are JSON strings with only new deferred paths. Verify and measurement name the exact candidate. Inspection-only discrepancies include a reason. Unknown graph: 400.",
+      "paramStructure": "by-name",
+      "params": [{"name":"graph","required":true,"schema":{"type":"string"}}],
+      "result": {"name":"reconciliation","schema":{
+        "type":"object","required":["revision","items"],
+        "properties":{
+          "revision":{"type":"integer","minimum":1},
+          "items":{"type":"array","items":{
+            "type":"object","required":["job","visit","source","change"],
+            "properties":{"change":{"enum":["report","verify","measurement","inspect"]}},
+            "additionalProperties":{"type":"string"}
+          }}
+        }
+      }},
+      "errors": [
+        {"$ref":"#/components/errors/InvalidRequest"},
+        {"$ref":"#/components/errors/InvalidParams"},
+        {"$ref":"#/components/errors/InternalError"},
+        {"$ref":"#/components/errors/Cancelled"},
+        {"$ref":"#/components/errors/TooLarge"},
+        {"$ref":"#/components/errors/Refused"}
+      ],
+      "x-hmz-reach": {"scope":"never"},
+      "x-hmz-writes": false
+    },
+    {
+      "name": "graph.reconcile",
+      "summary": "Append one confirmed correction to a recorded graph job.",
+      "description": "Recompute a confirmed graph.reconciliation item under the graph lock. Match revision, job and source finished event. Append one reconciled event and return its data. Reports add only deduplicated deferred proposals. Verify and measurement require the latest job on a non-archived unpublished visit with the same exact candidate; only a rejected verdict may be promoted. Never replay work, publish, select paths or resume planning. Unknown graph, stale, duplicate, inspection-only or conflicting input: 400.",
+      "paramStructure": "by-name",
+      "params": [
+        {"name":"graph","required":true,"schema":{"type":"string"}},
+        {"name":"revision","required":true,"schema":{"type":"integer","minimum":1}},
+        {"name":"job","required":true,"schema":{"type":"string","pattern":"^J[1-9][0-9]*$"}},
+        {"name":"source","required":true,"schema":{"type":"string","pattern":"^[1-9][0-9]*$"}},
+        {"name":"idem","schema":{"$ref":"#/components/schemas/Idem"}}
+      ],
+      "result": {"name":"reconcile","schema":{
+        "type":"object","required":["job","visit","source","change"],"additionalProperties":{"type":"string"}
+      }},
+      "errors": [
+        {"$ref":"#/components/errors/InvalidRequest"},
+        {"$ref":"#/components/errors/InvalidParams"},
+        {"$ref":"#/components/errors/InternalError"},
+        {"$ref":"#/components/errors/Cancelled"},
+        {"$ref":"#/components/errors/TooLarge"},
+        {"$ref":"#/components/errors/Refused"}
+      ],
+      "x-hmz-reach": {"scope":"never"},
       "x-hmz-writes": true
     },
     {
@@ -9200,7 +9254,7 @@
     {
       "name": "graph.explore",
       "summary": "Start one daemon-local bounded exploration per graph.",
-      "description": "Start one daemon-local bounded exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. B may propose deferred edges but cannot approve proposals. An unambiguous wrapped wait is a wait, never a write. Invalid plans consume steps and receive corrective feedback. Five consecutive invalid plans stop planning and end the run as failed after assignments drain. Accepted plans reset the count; superseded plans do not count as errors.",
+      "description": "Start one daemon-local bounded exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. B may propose deferred edges but cannot approve proposals. An unambiguous wrapped wait or done with an empty value is wait or done, never a write. An explicit blocked reason in done stops planning as failed. Invalid plans consume steps and receive corrective feedback without the malformed action in the state summary. After two consecutive invalid plans retry in a fresh session without resetting counters. Five consecutive invalid plans stop planning and end the run as failed after assignments drain. Accepted plans reset the count; superseded plans do not count as errors. No new exploration while draining.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9306,7 +9360,7 @@
     {
       "name": "graph.status",
       "summary": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue.",
-      "description": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. Interrupted runs require inspection. Unknown graph, invalid input or conflicting state: 400. Includes unverified reports in jobs, proposals in edges, storage metadata in visits and patches (integer count, bytes and limit on disk).",
+      "description": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. While outstanding assignments drain after planning stops, run.status is draining with target (done, limit or failed), reason and any error. Pending decisions and resume remain available. Interrupted runs require inspection. Unknown graph, invalid input or conflicting state: 400. Includes unverified reports in jobs, proposals in edges, storage metadata in visits and patches (integer count, bytes and limit on disk).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9348,7 +9402,7 @@
     {
       "name": "graph.steer",
       "summary": "Append human guidance to an active run and invalidate outstanding planning.",
-      "description": "Append human guidance to an active run and invalidate outstanding planning. Returns run and message. Unknown graph, invalid input or conflicting state: 400.",
+      "description": "Append human guidance to an active run and invalidate outstanding planning. Returns run and message. Unknown graph, invalid input, draining or conflicting state: 400.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9795,7 +9849,7 @@
     {
       "name": "graph.work",
       "summary": "Run an independent chat in the visit and wait.",
-      "description": "Run an independent chat in the visit and wait. Optional lock excludes other holders in this graph. Returns job, visit, status, answer, chat and candidate (empty). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Subsequent tasks receive replies. HMZ_RESULT: JSON per research-result.schema.json adds an unverified report and up to four deferred proposals. Invalid reports fail. Deduplicate proposals by source visit and normalized target.",
+      "description": "Run an independent chat in the visit and wait. Optional lock excludes other holders in this graph. Returns job, visit, status, answer, chat and candidate (empty). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. Subsequent tasks receive replies. HMZ_RESULT: JSON per research-result.schema.json adds an unverified report and up to four deferred proposals. Markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail. Deduplicate proposals by source visit and normalized target.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9883,7 +9937,7 @@
     {
       "name": "graph.verify",
       "summary": "Snapshot nonignored work and verify in a fresh read-only chat.",
-      "description": "Snapshot nonignored work and verify in a fresh read-only chat. First line PASS <commit> verifies, otherwise rejected. Returns job, visit, status, answer, chat and candidate. Optional final HMZ_MEASURE: JSON line per graph-measurement.schema.json adds measurement (JSON string) to result and projected job, bound to candidate and fingerprint. Invalid measurements fail the job (400). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. After a reply only verify is admitted for this visit and reuses the exact candidate.",
+      "description": "Snapshot nonignored work and verify in a fresh read-only chat. One standalone PASS <exact commit> with no conflicting PASS or FAIL verifies, otherwise rejected. A heading or emphasized FAIL also conflicts; formatted PASS never grants acceptance. Returns job, visit, status, answer, chat and candidate. Optional HMZ_MEASURE: JSON per graph-measurement.schema.json adds measurement (JSON string) to result and projected job, bound to candidate and fingerprint. Verdicts and markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail the job (400). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. After a reply only verify is admitted for this visit and reuses the exact candidate.",
       "paramStructure": "by-name",
       "params": [
         {

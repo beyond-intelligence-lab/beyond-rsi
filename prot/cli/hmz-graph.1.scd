@@ -101,8 +101,20 @@ Invalid view arguments are reported locally. Direct views leave a pending
 write confirmation intact; they never execute or confirm a plan.
 /research shows per-visit job reports, evidence, proposed paths, archive
 state and deduplicated patch storage. Metrics are claims, not verification.
+/reconcile lists historical results missed by the current projection and
+conflicts requiring inspection. Startup checks read-only and announces
+findings without arming a confirmation. /reconcile JOB previews one
+correction; a separate confirmation is required, never a model action.
+During another pending confirmation only the read-only list is available.
+Confirmation rechecks the graph revision, job and original finished event
+and appends one reconciled event. Stale, duplicate or conflicting changes
+are refused. Reports add only deduplicated deferred proposals. Verification
+corrections require the latest job on a live unpublished visit and the
+same exact candidate. Existing verification is never silently revoked.
+Other discrepancies are inspection-only. No chat, task, publication,
+selection, resume or exploration is started by reconciliation.
 /research and /compare show code provenance separately from edges.
-Verification may append a final HMZ_MEASURE: JSON line conforming to
+Verification may include one HMZ_MEASURE: JSON object conforming to
 graph-measurement.schema.json. Invalid measurements fail the job.
 Only current verified candidates with matching protocol and known matching
 environment fingerprints are compared on common metric keys. Values are
@@ -132,7 +144,7 @@ from a visit or an edge to a node with its reason and decision (selected,
 deferred or rejected), returning an E-number. Only selected edges to
 NODE may be traversed.
 
-Workers may reply HMZ_RESULT: followed by a JSON object conforming to
+Workers may include one HMZ_RESULT: followed by a JSON object conforming to
 research-result.schema.json. Reports are unverified and attached to their
 job. Invalid reports fail the job. Up to four proposals per job become
 deferred edges, deduplicated by source visit and normalized target. Neither
@@ -154,8 +166,14 @@ compressed patches, not Git objects, active worktrees or event history.
 work starts a new chat in the visit worktree and waits for its first answer.
 Concurrent workers share that directory; use disjoint files. verify takes a
 snapshot of tracked and nonignored work after workers finish, then starts
-a fresh read-only chat in another checkout. Only a reply whose first line
-is PASS followed by a space and the exact commit id accepts the snapshot.
+a fresh read-only chat in another checkout. Only one standalone PASS line
+with the exact commit id and no conflicting PASS or FAIL accepts the snapshot.
+Verdicts and HMZ markers may follow or precede prose. They must start
+unquoted top-level lines outside code blocks and inline code. A heading
+or emphasized FAIL also prevents acceptance; formatted PASS never grants it.
+JSON after a marker may span lines or use a JSON fence. Consecutive JSON
+objects, multiple or conflicting records are
+not accepted. The original reply is retained.
 Other replies reject it. Inspect status even on exit 0. publish advances the
 graph branch only to that verified commit, rejecting stale bases. A rejected
 visit can be worked on and verified again. Nothing is pushed.
@@ -180,7 +198,9 @@ turn with `HMZ_ASK: question` instead of an answer. This records a waiting
 job and frees its resources. feedback chooses the route for new questions:
 user waits for answer; b-first asks a fresh read-only conductor session,
 falling back to user on failure or abstention; b-only (default) never
-escalates. Only a reply beginning `HMZ_ANSWER: ` resolves a B question.
+escalates. Only one nonempty `HMZ_ANSWER: ` record resolves a B question.
+ABSTAIN with an explanation, including after HMZ_ANSWER:, is abstention.
+Blocked and escalated decisions retain the reply and reason in history.
 Use questions to inspect pending decisions, resolve to retry B, answer
 only for user questions. After a decision the next work or verify of
 that visit receives the answer. A verifier decision requires verify next
@@ -192,8 +212,13 @@ explore returns a run ID and status immediately. One exploration per graph
 runs in the local daemon for at most N conductor turns. Each turn can
 propose an edge, decide an unclaimed edge, create a visit, queue work or
 verification using the same agent specification, wait for change or finish.
-An unambiguous wrapped wait is treated as wait, never as a write.
-Invalid plans count against the budget and the next turn receives feedback.
+An unambiguous wrapped wait or done with an empty value is treated as
+wait or done, never as a write. An explicit blocked reason in done stops
+planning as failed, not completed. String arguments are not inferred for writes.
+Invalid plans count against the budget. The next turn receives correction
+without repeating the malformed action in the state summary.
+After two consecutive invalid plans B retries in a fresh session without
+resetting the failure count or step budget.
 Five consecutive invalid plans stop planning; after outstanding assignments
 drain the run ends failed and the console receives a failure notice.
 An accepted plan resets the count. Superseded plans do not count as errors.
@@ -201,6 +226,9 @@ The first visit may be a root; subsequent autonomous visits require a
 selected edge. Publication remains manual. Independent assignments may
 overlap; pending decisions block only their visit. Outstanding assignments
 drain before termination. Paused or blocked queued work waits for release.
+While assignments drain, status reports draining with the intended final
+status and any failure reason. Planning has stopped: steer and new explore
+requests are refused, but resume and pending decisions remain available.
 An interrupted daemon does not replay assignments. Inspect before restarting.
 
 status returns revision, paused, run, nodes, visits, edges, jobs, questions

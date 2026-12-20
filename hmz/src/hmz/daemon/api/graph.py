@@ -17,8 +17,10 @@ from hmz.rpc import Code, RpcError
 from hmz.runtime import graph_git as git
 from hmz.runtime.graph import Event, Fields, admit, origin, overview, project, verdict
 from hmz.runtime.graph_pool import pool, profile
+from hmz.runtime.graph_reconciliation import reconciliation
+from hmz.runtime.graph_reply import decision, parse_reply, unique_fields
 from hmz.runtime.graph_research import measurement_fields, normalized, report_fields
-from hmz.runtime.graph_sessions import converse
+from hmz.runtime.graph_sessions import planner_turn
 
 if TYPE_CHECKING:
     from hmz.rpc import Call, Handler
@@ -165,19 +167,35 @@ def _run(history: History, job: Fields, slot: str) -> Fields:
             "failed", {"job": job["job"], "status": "failed", "error": str(error)}
         )
         raise ValueError(str(error)) from error
-    if answer.startswith("HMZ_ASK:") and (
-        text := answer.removeprefix("HMZ_ASK:").strip()
-    ):
+    try:
+        return _finish(history, job, started.chat, answer)
+    except (ValueError, RecursionError) as error:
+        history.record(
+            "failed",
+            {
+                "job": job["job"],
+                "status": "failed",
+                "answer": answer,
+                "error": str(error),
+            },
+        )
+        raise ValueError(str(error)) from error
+
+
+def _finish(history: History, job: Fields, chat: str, answer: str) -> Fields:
+    candidate = job["candidate"]
+    reply = parse_reply(answer)
+    if reply.kind == "ASK":
         return history.record(
             "question",
             {
                 "job": job["job"],
                 "visit": job["visit"],
-                "chat": started.chat,
+                "chat": chat,
                 "candidate": candidate,
                 "status": "waiting",
                 "question": "Q" + job["job"][1:],
-                "text": text,
+                "text": reply.payload,
                 "policy": job["policy"],
                 "conductor": job["conductor"],
                 "route": "user" if job["policy"] == "user" else "B",
@@ -186,30 +204,16 @@ def _run(history: History, job: Fields, slot: str) -> Fields:
     result = {
         "job": job["job"],
         "visit": job["visit"],
-        "chat": started.chat,
+        "chat": chat,
         "answer": answer,
         "candidate": candidate,
-        "status": verdict(candidate, answer) if candidate else "worked",
+        "status": verdict(candidate, reply) if candidate else "worked",
     }
     with _gate:
-        if candidate or answer.startswith("HMZ_RESULT:"):
-            try:
-                if candidate:
-                    result.update(measurement_fields(answer))
-                else:
-                    result.update(
-                        report_fields(answer, job, project(history.read())["edges"])
-                    )
-            except ValueError as error:
-                history.record(
-                    "failed",
-                    {
-                        "job": job["job"],
-                        "status": "failed",
-                        "error": "Invalid research report.",
-                    },
-                )
-                raise ValueError("Invalid research report.") from error
+        if candidate:
+            result.update(measurement_fields(reply))
+        elif reply.kind:
+            result.update(report_fields(reply, job, project(history.read())["edges"]))
         return history.record("finished", result)
 
 
@@ -234,7 +238,7 @@ def _resolve(history: History, question: str) -> Fields:
         goal = state["visits"][q["visit"]]["goal"]
         _resolving.add(key)
     try:
-        reply = ""
+        answer = ""
         chat = ""
         try:
             with Client.local() as client:
@@ -250,13 +254,14 @@ def _resolve(history: History, question: str) -> Fields:
                 chat = started.chat
                 with client.chats.follow(started.workspace, started.slot) as turn:
                     answer = turn.wait() or ""
-                if turn.done and not turn.failed and answer.startswith("HMZ_ANSWER: "):
-                    reply = answer.removeprefix("HMZ_ANSWER: ").strip()
                 if turn.done:
                     client.chats.rest(chat)
-        except (OSError, ValueError, RuntimeError):
-            reply = ""
-        if reply and reply.upper() != "ABSTAIN":
+                if not turn.done or turn.failed:
+                    _incomplete(turn.failed, turn.ended, turn.notes)
+                reply = decision(answer)
+        except (OSError, ValueError, RuntimeError, RpcError) as error:
+            reason = str(error) or type(error).__name__
+        else:
             return history.record(
                 "decision",
                 {
@@ -267,14 +272,16 @@ def _resolve(history: History, question: str) -> Fields:
                 },
             )
         escalate = q["policy"] == "b-first"
-        return history.record(
+        result = {
+            "question": question,
+            "route": "user" if escalate else "B",
+            "decision_chat": chat,
+        }
+        history.record(
             "escalated" if escalate else "blocked",
-            {
-                "question": question,
-                "route": "user" if escalate else "B",
-                "decision_chat": chat,
-            },
+            {**result, "answer": answer, "error": reason},
         )
+        return result
     finally:
         with _gate:
             _resolving.discard(key)
@@ -310,6 +317,22 @@ def _apply(
         if op == "history":
             return {"events": events}
         state = project(events)
+        if op == "reconciliation":
+            return {
+                "revision": state["revision"],
+                "items": reconciliation(events, state),
+            }
+        if op == "reconcile":
+            if params["revision"] != state["revision"]:
+                raise ValueError("Graph changed. Review /reconcile again.")
+            for item in reconciliation(events, state):
+                if (
+                    item["job"] == params["job"]
+                    and item["source"] == params["source"]
+                    and item["change"] != "inspect"
+                ):
+                    return history.record("reconciled", item)
+            raise ValueError("No matching correction. Review /reconcile again.")
         if op == "status":
             status = overview(events, state, live=history.root in _live)
             status["patches"] = git.patch_usage(history.root / "patches")
@@ -340,6 +363,10 @@ def _apply(
             if history.root not in _live or not params["message"].strip():
                 raise ValueError("Expected an active exploration and guidance.")
             active = overview(events, state, live=True)["run"]
+            if active["status"] == "draining":
+                raise ValueError(
+                    "Planning stopped. Outstanding assignments are draining."
+                )
             if active["steps"] >= int(active["limit"]):
                 raise ValueError("Exploration has no planning steps left.")
             return history.record(
@@ -589,29 +616,34 @@ def _apply(
         with _gate:
             _active.discard((name, job["job"]))
     if result.get("route") == "B":
-        decision = _resolve(history, result["question"])
+        resolution = _resolve(history, result["question"])
         return {
             **result,
-            **decision,
-            "route": "closed" if "reply" in decision else decision["route"],
+            **resolution,
+            "route": "closed" if "reply" in resolution else resolution["route"],
         }
     return result
 
 
-def _plan(repo: str, view: Event, chat: str, failures: int) -> Fields:
+def _plan(repo: str, view: Event, previous: Fields, failures: int) -> Fields:
     from hmz.sdk.client import Client
 
     feedback = ""
+    run = view["run"]
     if failures:
         feedback = (
             f"Your last plan was rejected ({failures}/{_INVALID_LIMIT} consecutive "
             "invalid plans). Correct the error in run.last.error. Do not repeat it. "
         )
+    if run.get("last", {}).get("op") == "invalid":
+        last = {"op": "invalid", "error": run["last"]["error"]}
+        view = {**view, "run": {**run, "last": last}}
     prompt = (
         "Graph exploration. You are B. No commands. Return one JSON object. "
         "Set op to a listed operation name, never the literal 'action'. "
         'For example, to await human selection return {"op":"wait","params":{}}. '
         'To finish return {"op":"done","params":{}}. '
+        'If blocked and unable to proceed, return {"op":"done","params":{"blocked":"reason"}}. '
         "Use string values in params. Fields (? optional): "
         f"{json.dumps(_ACTIONS)}. Your new edges are deferred. Never decide a proposal. "
         "Wait for human selection before traversal. Do not work on archived visits. "
@@ -625,43 +657,64 @@ def _plan(repo: str, view: Event, chat: str, failures: int) -> Fields:
     )
     with Client.local() as client:
         agent = view["run"]["agent"]
-        answer, chat = converse(client, repo, agent, prompt, chat)
+        answer, chat = planner_turn(client, repo, agent, prompt, previous, failures)
     return {"chat": chat, "agent": agent, "answer": answer}
-
-
-def _unique_fields(pairs: list[tuple[str, object]]) -> Event:
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("Duplicate JSON fields. Return exactly one operation.")
-    return fields
 
 
 def _dispatch(history: History, view: Event, answer: str) -> tuple[str, Fields]:
     body = answer.strip()
     if body.startswith("```") and body.endswith("```"):
         body = body[3:-3].removeprefix("json").strip()
-    raw: object = json.loads(body, object_pairs_hook=_unique_fields)
+    raw: object = json.loads(body, object_pairs_hook=unique_fields)
     if not isinstance(raw, dict):
         raise TypeError("Expected a JSON object.")
     action = cast("Event", raw)
-    if action == {"op": "action", "params": {"wait": ""}}:
-        return "wait", {}
     if not action.keys() <= {"op", "params"}:
         raise ValueError("Only op and params are allowed.")
     if not isinstance(action.get("op"), str):
         raise TypeError("Expected one action.")
     op = action["op"]
     values = action.get("params", {})
-    if op not in _ACTIONS or not isinstance(values, dict):
-        raise ValueError('Use a listed op and a params object, e.g. {"op":"wait"}.')
+    if not isinstance(values, dict):
+        raise TypeError("Supply params as a JSON object of named fields.")
     params = cast("Event", values)
+    if len(params) == 1:
+        name, value = next(iter(params.items()))
+        if op == "action" and name in {"wait", "done"} and value == "":
+            return name, {}
+        if (
+            isinstance(value, str)
+            and value.strip()
+            and (
+                (op == "done" and name == "blocked")
+                or (
+                    op == "action"
+                    and name == "done"
+                    and re.match(
+                        r"^(?:exploration is )?(?:blocked\b|incomplete and blocked\b)",
+                        value.strip(),
+                        re.IGNORECASE,
+                    )
+                )
+            )
+        ):
+            return "blocked", {"error": value.strip()}
+        if op == "action" and name in _ACTIONS:
+            raise ValueError(
+                f'Set op to "{name}" directly. Supply named string fields in params: '
+                f"{_ACTIONS[name] or 'none (use an empty object)'}."
+            )
+    if op not in _ACTIONS:
+        raise ValueError('Use a listed op and a params object, e.g. {"op":"wait"}.')
     fields = _ACTIONS[op].split()
     if (
         not set(params) <= {k.rstrip("?") for k in fields}
         or any(k not in params for k in fields if not k.endswith("?"))
         or not all(isinstance(v, str) and v.strip() for v in params.values())
     ):
-        raise ValueError("Unexpected or missing action fields.")
+        raise ValueError(
+            f"Expected named string fields for {op}: {_ACTIONS[op] or 'none'}."
+        )
     if op in {"work", "verify"}:
         if params["visit"] not in view["visits"]:
             raise ValueError("Unknown visit.")
@@ -728,8 +781,24 @@ def _explore(history: History) -> None:
         subprocess.SubprocessError,
         RpcError,
     ) as error:
-        finish["error"] = str(error)[:500]
+        finish["error"] = str(error) or type(error).__name__
     finally:
+        with _changed:
+            if any(worker.is_alive() for worker in workers):
+                reason = finish.get("error") or (
+                    "Planning budget exhausted."
+                    if finish["status"] == "limit"
+                    else "B finished planning."
+                )
+                history.record(
+                    "draining",
+                    {
+                        **finish,
+                        "status": "draining",
+                        "target": finish["status"],
+                        "reason": reason,
+                    },
+                )
         for worker in workers:
             worker.join()
         with _changed:
@@ -751,20 +820,29 @@ def _conduct(history: History, workers: list[threading.Thread]) -> Fields:
             if state["paused"] or waiting == len(events):
                 _changed.wait()
                 continue
-        chat = next(
+        previous = next(
             (
-                e["data"]["chat"]
+                e["data"]
                 for e in reversed(events)
                 if e["kind"] == "plan" and e["data"].get("agent") == run["agent"]
             ),
-            "",
+            dict[str, str](),
         )
-        plan = _plan(state["repo"], view, chat, failures)
+        plan = _plan(state["repo"], view, previous, failures)
         with _changed:
             changes = history.read()[len(events) :]
             if any(
                 e["kind"]
-                in {"pause", "resume", "steer", "decide", "edge", "published", "visit"}
+                in {
+                    "pause",
+                    "resume",
+                    "steer",
+                    "decide",
+                    "edge",
+                    "published",
+                    "visit",
+                    "reconciled",
+                }
                 for e in changes
             ):
                 history.record("plan", {**plan, "op": "superseded"})
@@ -783,6 +861,8 @@ def _conduct(history: History, workers: list[threading.Thread]) -> Fields:
                 continue
             failures = 0
             history.record("plan", {**plan, "op": op})
+            if op == "blocked":
+                return {"status": "failed", "error": queued["error"]}
             if op in {"work", "verify"}:
                 worker = threading.Thread(
                     target=_assignment,
@@ -822,6 +902,8 @@ METHODS: dict[str, Handler] = {
         "answer",
         "resolve",
         "recover",
+        "reconciliation",
+        "reconcile",
         "configure",
         "show",
         "history",

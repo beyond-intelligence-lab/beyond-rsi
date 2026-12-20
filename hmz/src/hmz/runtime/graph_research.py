@@ -7,8 +7,11 @@ from typing import TYPE_CHECKING, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from hmz.runtime.graph_reply import record
+
 if TYPE_CHECKING:
     from hmz.runtime.graph import Fields
+    from hmz.runtime.graph_reply import Reply
 
 type Text = Annotated[
     str, StringConstraints(min_length=1, max_length=1024, pattern=r"\S")
@@ -38,18 +41,15 @@ class Measurement(BaseModel):
     metrics: dict[Metric, int | float] = Field(min_length=1, max_length=32)
 
 
-def measurement_fields(answer: str) -> Fields:
-    """Accept one optional final line without rewriting the verdict line."""
-    lines = answer.rstrip().splitlines()
-    markers = [line for line in lines if line.startswith("HMZ_MEASURE:")]
-    if not markers:
+def measurement_fields(answer: str | Reply) -> Fields:
+    """Validate a measurement separately from the commit-bound verdict."""
+    kind, payload = record(answer)
+    if not kind:
         return {}
-    if len(lines) == 1 or markers != [lines[-1]]:
-        raise ValueError("Expected one final measurement.")
-    record = Measurement.model_validate_json(
-        lines[-1].removeprefix("HMZ_MEASURE:").strip()
-    )
-    return {"measurement": record.model_dump_json()}
+    if kind != "MEASURE":
+        raise ValueError("Expected a measurement.")
+    measurement = Measurement.model_validate_json(payload)
+    return {"measurement": measurement.model_dump_json()}
 
 
 class Report(BaseModel):
@@ -67,9 +67,14 @@ def normalized(target: str) -> str:
     return " ".join(target.casefold().split())
 
 
-def report_fields(answer: str, job: Fields, edges: dict[str, Fields]) -> Fields:
+def report_fields(answer: str | Reply, job: Fields, edges: dict[str, Fields]) -> Fields:
     """Freeze IDs alongside the job result so replay never needs a second write."""
-    report = Report.model_validate_json(answer.removeprefix("HMZ_RESULT:").strip())
+    kind, payload = record(answer)
+    if not kind:
+        return {}
+    if kind != "RESULT":
+        raise ValueError("Expected a research report.")
+    report = Report.model_validate_json(payload)
     seen = {
         normalized(e["target"]) for e in edges.values() if e["source"] == job["visit"]
     }

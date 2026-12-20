@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from hmz.runtime.graph_reply import Reply, parse_reply
+
 type Fields = dict[str, str]
 type Event = dict[str, Any]
 
@@ -28,9 +30,10 @@ def project(events: list[Event]) -> Event:
             feedback = data
         elif kind in {"decision", "blocked", "escalated"}:
             question = questions[data["question"]]
-            question.update(data)
+            question.update({k: v for k, v in data.items() if k != "answer"})
             if kind == "decision":
                 question["route"] = "closed"
+                question.pop("error", None)
         elif kind == "configure":
             profile = data
         elif kind == "visit":
@@ -57,7 +60,7 @@ def project(events: list[Event]) -> Event:
             visits[data["visit"]]["status"] = data["role"]
         elif kind == "chat":
             jobs[data["job"]].update(data)
-        elif kind in {"finished", "failed", "question"}:
+        elif kind in {"finished", "failed", "question", "reconciled"}:
             if kind == "question":
                 questions[data["question"]] = dict(data)
             job = jobs[data["job"]]
@@ -67,8 +70,12 @@ def project(events: list[Event]) -> Event:
                 job["report"] = data["report"]
                 for proposal in json.loads(data["proposals"]):
                     edges[proposal["edge"]] = proposal
-            job["status"] = data["status"]
             visit = visits[job["visit"]]
+            if kind == "reconciled":
+                if data["change"] == "verify":
+                    job["status"] = visit["status"] = data["status"]
+                continue
+            job["status"] = data["status"]
             running[job["visit"]] -= 1
             if not running[job["visit"]]:
                 visit.update(status=data["status"], candidate=job["candidate"])
@@ -129,9 +136,17 @@ def overview(events: list[Event], state: Event, *, live: bool) -> Event:
             queue[d["assignment"]].update(status="running", job=d["job"])
         elif kind == "settled":
             queue[d["id"]].update(d)
-        elif kind == "ended":
+        elif kind == "reconciled" and d["change"] == "verify":
+            for item in queue.values():
+                if item.get("job") == d["job"]:
+                    item["status"] = d["status"]
+        elif kind == "draining":
             run.update(d)
-    if run.get("status") == "running" and not live:
+        elif kind == "ended":
+            run.pop("target", None)
+            run.pop("reason", None)
+            run.update(d)
+    if run.get("status") in {"running", "draining"} and not live:
         run["status"] = "interrupted"
         for item in queue.values():
             if item["status"] in {"queued", "running"}:
@@ -164,8 +179,8 @@ def admit(state: Event, visit: str, role: str, lock: str) -> Fields:
     return current
 
 
-def verdict(candidate: str, answer: str) -> str:
+def verdict(candidate: str, answer: str | Reply) -> str:
     """Require explicit acceptance of this exact snapshot."""
-    if candidate and answer.partition("\n")[0].strip() == f"PASS {candidate}":
+    if candidate and parse_reply(answer).verdicts == [f"PASS {candidate}"]:
         return "verified"
     return "rejected"

@@ -434,6 +434,8 @@ COMMANDS = (
                     "graph.show",
                     "graph.status",
                     "graph.history",
+                    "graph.reconciliation",
+                    "graph.reconcile",
                     "chat.start",
                     "chat.get",
                     "chat.say",

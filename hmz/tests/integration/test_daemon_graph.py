@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from hmz import cli, places
 from hmz.cli import beyond
@@ -31,16 +32,24 @@ def test_graph(
             """    if said.startswith(("hello", "check docs")):
         assert os.environ["OMP_NUM_THREADS"] == "1"
         assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
+    if said.startswith("bad report"):
+        return 'Progress\\nHMZ_RESULT: {"metrics":{}, "metrics":{}}'
+    if said.startswith("ask:precision"):
+        return "HMZ_ASK: Which precision?\\nFor the baseline only."
     if said.startswith("ask:"):
-        return "HMZ_ASK: " + said.splitlines()[0][4:]
+        return "I need input.\\nHMZ_ASK: " + said.splitlines()[0][4:]
     if said.startswith("measure"):
         proposal = dict(target="fusion",hypothesis="less traffic",gain="1 ms",
                         falsification="no change",cost="one run")
-        return "HMZ_RESULT: " + json.dumps(dict(
+        return "I measured the baseline.\\nHMZ_RESULT: " + json.dumps(dict(
             finding="memory bound",evidence="trace #7",metrics={"ms":12.5},
             proposals=[proposal,dict(proposal,target=" FUSION ")]))
     if said.startswith("Graph decision"):
-        return "ABSTAIN" if "unknown" in said else "HMZ_ANSWER: FP32"
+        if "Which precision?\\nFor the baseline only." in said:
+            return "Reviewed.\\nHMZ_ANSWER: FP32\\nOnly for the baseline."
+        if "malformed" in said:
+            return "HMZ_ANSWER: yes\\nHMZ_ANSWER: no"
+        return "HMZ_ANSWER: ABSTAIN\\nI need approval."
     if said.startswith("Graph console A"):
         if said.endswith(("探索融合", "探索融合 3 步")):
             return json.dumps({"text":"建议先研究输入融合。","actions":[
@@ -50,10 +59,19 @@ def test_graph(
         return json.dumps({"text":"confirm","actions":[{"op":"pause","params":{}}]})
     if said.startswith("Graph exploration"):
         view = json.loads(said.split("State:\\n")[1])
+        if view["run"]["message"] == "explicit blocker":
+            return '{"op":"action","params":{"done":"Blocked: cannot continue"}}'
+        if view["run"]["message"] == "drain on failure":
+            if not view["queue"]:
+                return '{"op":"work","params":{"visit":"V5","task":"hello"}}'
+            return 'broken JSON'
         if view["run"]["message"] == "bad plans":
             if not view["run"]["steps"]:
                 return '{"op":"action","params":{"work":"V5"}}'
             if view["run"]["steps"] == 1:
+                last = view["run"]["last"]
+                if "answer" in last or 'Set op to "work"' not in last["error"]:
+                    return '{"op":"done"}'
                 return '```json\\n{"op":"wait"}\\n```'
             if view["run"]["steps"] == 2:
                 return 'broken JSON'
@@ -64,7 +82,7 @@ def test_graph(
             return '{"op":"action","params":{"wait":""}}'
         if not view["queue"]:
             return '{"op":"work","params":{"visit":"V5","task":"hello"}}'
-        return '{"op":"done"}'
+        return '{"op":"action","params":{"done":""}}'
     if said.startswith("Graph conductor") and "Choose one action" in said:
         if "extra" in said:
             return '{"op":"done"}'
@@ -78,7 +96,7 @@ def test_graph(
         data = dict(protocol="median-v1",evidence="trace#8",metrics={"ms":int(said.split()[1])})
         if said.startswith("bench 8 mean"):
             data["protocol"] = "mean-v1"
-        return "PASS " + commit + "\\nHMZ_MEASURE: " + json.dumps(data)
+        return "Checked.\\nPASS " + commit + "\\nHMZ_MEASURE: " + json.dumps(data) + "\\nNotes"
     if said.startswith("check docs"):
         if pathlib.Path("docs/result.md").read_text() == "working":
             return "PASS " + re.search(r"verify commit ([a-f0-9]+)", said).group(1)
@@ -155,15 +173,23 @@ def test_graph(
     assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
     assert run("run", AGENT, "plan", "--steps", "3")["steps"] == 2
     solved = run("work", "V3", AGENT, "ask:precision")
-    assert solved["reply"] == "FP32"
-    assert "FP32" in run("work", "V3", AGENT, "continue")["answer"]
-    blocked = run("work", "V4", AGENT, "ask:unknown")
+    assert solved["reply"] == "FP32\nOnly for the baseline."
+    continuation = run("work", "V3", AGENT, "continue")["answer"]
+    assert json.dumps(solved["reply"]) in continuation
+    blocked = run("work", "V4", AGENT, "ask:malformed")
     assert blocked["route"] == "B"
+    failure = run("history")["events"][-1]["data"]
+    assert failure["answer"] == "HMZ_ANSWER: yes\nHMZ_ANSWER: no"
+    assert "Expected one" in failure["error"]
+    assert "answer" not in run("questions")["questions"][blocked["question"]]
     run("answer", blocked["question"], "override", refused=True)
     run("work", "V4", AGENT, "continue", refused=True)
     run("feedback", "b-first")
     q = run("work", "V3", AGENT, "ask:unknown")
     assert q["route"] == "user"
+    abstention = run("history")["events"][-1]["data"]
+    assert abstention["answer"] == "HMZ_ANSWER: ABSTAIN\nI need approval."
+    assert "abstained" in abstention["error"]
     run("answer", q["question"], "yes")
     run("answer", q["question"], "duplicate", refused=True)
     run("feedback", "user")
@@ -210,6 +236,10 @@ def test_graph(
     assert final["nodes"]["next"] == ["V5"]
     assert [t["status"] for t in final["queue"].values()] == ["worked"]
     assert final["visits"]["V4"]["status"] == "waiting"
+    run("explore", AGENT, "explicit blocker", "--steps", "100")
+    stopped = until("status", "failed")["run"]
+    assert stopped["steps"] == 1
+    assert stopped["error"] == "Blocked: cannot continue"
     run("explore", AGENT, "bad plans", "--steps", "100")
     assert until("steps", 2)["run"]["last"]["op"] == "wait"
     run("steer", "retry")
@@ -218,6 +248,29 @@ def test_graph(
     assert "5 consecutive invalid plans" in failed["run"]["error"]
     assert failed["queue"] == {}
     assert failed["jobs"] == final["jobs"]
+
+    run("pause", "--visit", "V5")
+    run("explore", AGENT, "drain on failure", "--steps", "100")
+    draining = until("status", "draining")
+    assert draining["run"]["target"] == "failed"
+    assert "5 consecutive invalid plans" in draining["run"]["reason"]
+    assert [t["status"] for t in draining["queue"].values()] == ["queued"]
+    event = run("history")["events"][-1]
+    assert event["kind"] == "draining"
+    schema = (
+        Path(__file__).resolve().parents[3]
+        / "prot/daemon/schemas/graph-event.schema.json"
+    )
+    validator: Any = Draft202012Validator(json.loads(schema.read_text("utf-8")))
+    validator.validate(event)
+    del event["data"]["reason"]
+    assert not validator.is_valid(event)
+    run("steer", "too late", refused=True)
+    run("explore", AGENT, "duplicate", "--steps", "1", refused=True)
+    run("resume", "--visit", "V5")
+    drained = until("status", "failed")
+    assert [t["status"] for t in drained["queue"].values()] == ["worked"]
+    assert "target" not in drained["run"]
 
     def console(lines: str) -> str:
         monkeypatch.setattr("sys.stdin", io.StringIO(lines))
@@ -235,6 +288,18 @@ def test_graph(
     assert "Error: Expected /graph" in views
     assert "Confirm:" not in views
     assert "E2 -> other [selected]" in console("show paths\n/quit\n")
+    run("work", "V5", AGENT, "ask:", refused=True)
+    failure = run("history")["events"][-1]["data"]
+    assert failure["answer"].rstrip() == "I need input.\nHMZ_ASK:"
+    assert "nonempty decision" in failure["error"]
+    run("work", "V5", AGENT, "bad report", refused=True)
+    failure = run("history")["events"][-1]["data"]
+    assert failure["answer"] == 'Progress\nHMZ_RESULT: {"metrics":{}, "metrics":{}}'
+    assert "Duplicate JSON fields" in failure["error"]
+    assert any(
+        j["status"] == "failed" and j["visit"] == "V5"
+        for j in run("status")["jobs"].values()
+    )
     run("work", "V5", AGENT, "measure")
     proposals = [e for e in run("status")["edges"].values() if e.get("proposal")]
     assert len(proposals) == 1
@@ -323,6 +388,96 @@ def test_graph(
     assert '"paused"' not in accepted
     assert run("status")["paused"]
     assert "foreground_output" in console("/usage\n/quit\n")
+
+
+def test_reconcile_legacy_replies_on_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from hmz.sdk import Refused
+    from hmz.sdk.client import Client
+
+    def resume(lines: str) -> str:
+        monkeypatch.setattr("sys.stdin", io.StringIO(lines + "/quit\n"))
+        assert beyond.main(["--resume", "legacy"]) == 0
+        return capsys.readouterr().out
+
+    with Client.local() as client:
+
+        def rpc(op: str, **params: Any) -> Any:
+            return client.call("graph." + op, {"graph": "legacy", **params})
+
+        repo = tmp_path / "legacy"
+        commit = rpc("init", repo=str(repo))["base"]
+        rpc("visit", node="baseline", goal="measure")
+        events = places.state() / "graphs/legacy/events"
+        proposal = {
+            "target": "fusion",
+            "hypothesis": "traffic",
+            "gain": "1ms",
+            "cost": "low",
+            "falsification": "slower",
+        }
+        report = json.dumps(
+            {
+                "finding": "slow",
+                "evidence": "trace",
+                "metrics": {},
+                "proposals": [proposal],
+            }
+        )
+        for job, role, candidate, status, answer in [
+            ("J1", "work", "", "worked", "Progress\nHMZ_RESULT: " + report),
+            ("J2", "verify", commit, "rejected", "Checked\nPASS " + commit),
+        ]:
+            base = {"visit": "V1", "job": job, "candidate": candidate}
+            for kind, data in [
+                ("started", {**base, "role": role, "agent": AGENT}),
+                ("finished", {**base, "status": status, "answer": answer}),
+            ]:
+                seq = len(list(events.glob("*.json"))) + 1
+                event = {"seq": seq, "at": time.time(), "kind": kind, "data": data}
+                (events / f"{seq:012}.json").write_text(json.dumps(event))
+
+        original = rpc("history")["events"]
+        notice = resume("")
+        assert "J1" in notice
+        assert "J2" in notice
+        assert "Confirm:" not in notice
+        assert "fusion" in resume("/reconcile J1\nn\n")
+        assert rpc("history")["events"] == original
+        selection = {"job": "J2", "source": "6", "revision": 6}
+        with pytest.raises(Refused):
+            rpc("reconcile", **{**selection, "source": "4"})
+        assert "Recorded correction" in resume("/reconcile J1\nY\n")
+        with pytest.raises(Refused):
+            rpc("reconcile", **selection)
+        state = rpc("status")
+        assert state["visits"]["V1"]["status"] == "rejected"
+        assert state["edges"]["E1"]["decision"] == "deferred"
+        assert "Recorded correction" in resume("/reconcile J2\nyes\n")
+        state = rpc("status")
+        assert (
+            state["visits"]["V1"]["status"]
+            == state["jobs"]["J2"]["status"]
+            == "verified"
+        )
+        assert state["visits"]["V1"]["candidate"] == commit
+        assert rpc("reconciliation")["items"] == []
+        with pytest.raises(Refused):
+            rpc("reconcile", **{**selection, "revision": state["revision"]})
+        history = rpc("history")["events"]
+        assert history[:-2] == original
+        schema = (
+            Path(__file__).resolve().parents[3]
+            / "prot/daemon/schemas/graph-event.schema.json"
+        )
+        validator: Any = Draft202012Validator(json.loads(schema.read_text("utf-8")))
+        for event in history[-2:]:
+            validator.validate(event)
+        assert [(e["kind"], e["data"]["source"]) for e in history[-2:]] == [
+            ("reconciled", "4"),
+            ("reconciled", "6"),
+        ]
 
 
 def test_beyond_workspace(

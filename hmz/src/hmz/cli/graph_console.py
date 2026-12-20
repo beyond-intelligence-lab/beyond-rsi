@@ -98,6 +98,7 @@ def enqueue(state: Row, events: list[Row], *, local_reviews: bool = False) -> No
             "finished",
             "published",
             "edge",
+            "draining",
             "ended",
             "visit",
             "decision",
@@ -109,7 +110,9 @@ def enqueue(state: Row, events: list[Row], *, local_reviews: bool = False) -> No
         priority = 2
         if kind == "escalated" or (kind == "question" and d.get("route") == "user"):
             priority = 0
-        elif kind in {"blocked", "failed", "settled"} or d.get("status") in {
+        elif kind in {"blocked", "failed", "settled", "draining"} or d.get(
+            "status"
+        ) in {
             "failed",
             "rejected",
         }:
@@ -193,12 +196,22 @@ def _plan(raw: object, text: str) -> list[Row]:
 
 def _summary(state: Row) -> str:
     fields = {
-        "run": ("run", "status", "steps", "limit", "message", "guidance"),
+        "run": (
+            "run",
+            "status",
+            "steps",
+            "limit",
+            "message",
+            "guidance",
+            "target",
+            "reason",
+            "error",
+        ),
         "visits": ("node", "goal", "via", "from_job", "status", "held", "storage"),
         "jobs": ("visit", "role", "status", "agent", "chat"),
         "queue": ("visit", "status", "summary"),
         "edges": ("source", "target", "reason", "decision", "by", "proposal"),
-        "questions": ("visit", "route", "text", "reply"),
+        "questions": ("visit", "route", "text", "reply", "error"),
     }
     out: Row = {"paused": state["paused"], "revision": state["revision"]}
     outstanding = (
@@ -321,6 +334,38 @@ class Console:
             yield from events
             cursor = events[-1]["seq"]
 
+    def reconcile(self, job: str = "", *, startup: bool = False) -> None:
+        """Only an explicit job preview can arm a single, revision-bound correction."""
+        self.operation = "reconciliation"
+        if job and self.actions:
+            raise Refused("Confirm or cancel the pending plan first.")
+        preview = self.rpc("reconciliation")
+        items = preview["items"]
+        if not job:
+            if not items:
+                if not startup:
+                    self.emit("No missed results.")
+                return
+            lines = [f"Historical results · r{preview['revision']} · read-only"]
+            lines.extend(
+                graph_views.correction(item, details=not startup) for item in items
+            )
+            lines.append(
+                "Use /reconcile JOB to preview one correction. Nothing was applied."
+            )
+            self.emit("\n".join(lines))
+            return
+        item = next((i for i in items if i["job"] == job), None)
+        if not item or item["change"] == "inspect":
+            raise Refused("No applicable correction for this job. Check /reconcile.")
+        params = {"job": job, "source": item["source"], "revision": preview["revision"]}
+        self.emit(
+            f"Append correction at r{preview['revision']}:\n"
+            + graph_views.correction(item, details=True)
+            + "\nConfirm: y/yes or n/no"
+        )
+        self.actions = [{"op": "reconcile", "params": params}]
+
     def view(self, command: str) -> None:
         state = {} if command == "/help" else self.rpc("status")
         if self.terminal and state:
@@ -364,6 +409,12 @@ class Console:
         if not any(item["op"] in {"steer", "explore"} for item in actions):
             return False
         run = self.rpc("status")["run"]
+        if run.get("status") == "draining":
+            raise Refused(
+                "B 已停止规划。请用 /pending 查看仍在等待的任务。"
+                if self.chinese
+                else "B stopped planning. Check /pending for outstanding assignments."
+            )
         active = run.get("status") == "running"
         changed = False
         for item in actions:
@@ -408,14 +459,23 @@ class Console:
         return changed
 
     def handle(self, text: str) -> None:
-        if text and text.split(maxsplit=1)[0] in {
+        parts = text.split(maxsplit=1)
+        if parts and parts[0] == "/reconcile":
+            if len(parts) == 1:
+                self.reconcile()
+            elif re.fullmatch(r"J[1-9][0-9]*", parts[1]):
+                self.reconcile(parts[1])
+            else:
+                raise Refused("Expected /reconcile or /reconcile JOB.")
+            return
+        if parts and parts[0] in {
             "/graph",
             "/pending",
             "/help",
             "/compare",
             "/research",
         }:
-            self.operation = text.split(maxsplit=1)[0]
+            self.operation = parts[0]
             self.view(text)
             return
         if self.actions:
@@ -693,9 +753,15 @@ def interact(console: Console, task: str | None = None) -> None:
         console.terminal = Terminal(console.call.graph)
         console.terminal.update(console.rpc("status"))
     console.emit(
-        f"A | {console.call.graph} | {console.agent} | /help /graph /research /pending /usage /quit"
+        f"A | {console.call.graph} | {console.agent} | "
+        "/help /graph /research /reconcile /pending /usage /quit"
     )
     console.restore()
+    try:
+        console.reconcile(startup=True)
+    except (ValueError, OSError, RuntimeError) as error:
+        console.record_error("reconciliation", error)
+        console.emit(f"History check unavailable: {error}. Check the daemon version.")
     if console.terminal:
         console.terminal.announce_reviews()
     if task:

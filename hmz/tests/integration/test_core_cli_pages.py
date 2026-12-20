@@ -29,7 +29,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from hmz import cli
-from hmz.cli import spellings, tree
+from hmz.cli import beyond, spellings, tree
 from hmz.cli.commands.secrets import DAEMON
 from hmz.sdk import Hmz
 from hmz.words import t
@@ -197,7 +197,8 @@ def _held() -> list[str]:
 
 
 def _page(name: str) -> Path:
-    return PAGES / ("hmz.1.scd" if name == "hmz" else f"hmz-{name}.1.scd")
+    program = name if name in {"hmz", "beyond"} else f"hmz-{name}"
+    return PAGES / f"{program}.1.scd"
 
 
 def _paged() -> list[str]:
@@ -272,6 +273,10 @@ def _declared(path: tuple[str, ...], command: Command) -> Iterator[str]:
 
 def _accepted(name: str, monkeypatch: pytest.MonkeyPatch) -> set[str]:
     """Every option string the line of `hmz` or of one of its commands takes."""
+    if name == "beyond":
+        parser = _built(monkeypatch, lambda: beyond.main([]))
+        assert parser.prog == name
+        return set(_options(parser))
     if name == "hmz":
         # `--version` is read before the parser is built, and taken only as the whole line.
         return {
@@ -351,7 +356,7 @@ def _written(line: tuple[str, ...]) -> bool:
 
 
 def test_every_command_has_its_page_and_every_page_a_command() -> None:
-    paged, commands = set(_paged()) - {"hmz"}, set(_commands())
+    paged, commands = set(_paged()) - {"hmz"}, {*_commands(), "beyond"}
 
     assert paged - commands == set(AHEAD) - commands
     assert commands - paged == _taken_over()
@@ -481,14 +486,17 @@ def test_a_page_has_the_sections_of_every_page_in_order(name: str) -> None:
     text = _page(name).read_text("utf-8")
 
     assert re.findall(r"^# (.*)$", text, re.MULTILINE) == list(SECTIONS)
-    assert text.startswith(f"{'hmz' if name == 'hmz' else f'hmz-{name}'}(1)\n")
+    assert text.startswith(f"{_page(name).name.removesuffix('.1.scd')}(1)\n")
 
 
 @pytest.mark.parametrize("name", _held())
 def test_a_page_is_named_with_the_summary_its_command_is_listed_by(name: str) -> None:
     named = _section(_page(name).read_text("utf-8"), "NAME").strip()
 
-    assert named == f"hmz-{name} - {cli.summaries()[name]}"
+    if name == "beyond":
+        assert named == "beyond - open a local research workspace with agent A"
+    else:
+        assert named == f"hmz-{name} - {cli.summaries()[name]}"
 
 
 @pytest.mark.parametrize("name", sorted(AHEAD))

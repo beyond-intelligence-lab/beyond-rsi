@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from hmz.sdk.client import Client
 
 type Data = dict[str, Any]
+_RESET_AFTER = 2
 
 
 def native(agent: str) -> bool:
@@ -76,6 +77,23 @@ def converse(
             chats.rest(chat)
         return answer, ""
     return answer, chat
+
+
+def planner_turn(
+    client: Client,
+    repo: str,
+    agent: str,
+    prompt: str,
+    previous: dict[str, str],
+    failures: int,
+) -> tuple[str, str]:
+    """Rotate a rejected session after two errors or when starting over."""
+    chat = previous.get("chat", "")
+    if chat and previous.get("op") == "invalid" and failures in {0, _RESET_AFTER}:
+        with contextlib.suppress(ValueError, OSError, RuntimeError):
+            client.chats.rest(chat)
+        chat = ""
+    return converse(client, repo, agent, prompt, chat)
 
 
 def totals(client: Client, refs: dict[str, str]) -> Data:

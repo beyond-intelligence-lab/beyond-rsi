@@ -23,6 +23,7 @@ _ACTIONS = {
     "publish": ("Publish verified commit locally", "将已验证提交发布到本地共享分支"),
     "archive": ("Archive and remove worktree", "归档并移除工作树"),
     "restore": ("Restore worktree", "恢复工作树"),
+    "reconcile": ("Recorded correction", "已追加恢复记录"),
 }
 _FIELDS = {
     "message": ("Message", "内容"),
@@ -93,6 +94,8 @@ def receipt(op: str, result: Row, *, chinese: bool, paused: bool = False) -> str
         str(result[k])
         for k in (
             "run",
+            "job",
+            "change",
             "visit",
             "edge",
             "question",
@@ -142,12 +145,48 @@ def usage(data: Row) -> str:
 HELP = """\
 /graph          Show visits and exploration paths
 /research       Inspect reported evidence, proposals and patch usage
+/reconcile      List missed results; /reconcile JOB previews a correction
 /pending        List decisions, paused branches and unfinished work
 /compare V1 V2  Compare recorded jobs and candidate commits
 /usage          Show session usage
 /compact        Compact the foreground conversation
 /quit           Leave the console without stopping B
 /help           Show these commands"""
+
+
+def correction(item: Row, *, details: bool = False) -> str:
+    """Describe what would change without treating agent text as instructions."""
+    prefix = f"{item['job']} · {item['visit']} · event {item['source']}"
+    change = item["change"]
+    if change == "inspect":
+        return f"{prefix} · inspect only: {item['reason']}"
+    if change == "report":
+        proposals = json.loads(item["proposals"])
+        summary = f"restore report and {len(proposals)} deferred proposals"
+    elif change == "verify":
+        summary = f"rejected -> verified for {item['candidate']} (no publication)"
+    else:
+        summary = f"restore measurement for {item['candidate']}"
+    lines = [f"{prefix} · {summary}"]
+    if details:
+        if "report" not in item and "measurement" not in item:
+            return lines[0]
+        report = json.loads(item.get("report") or item["measurement"])
+        if "report" in item:
+            lines.append(f"  Finding: {report['finding']}")
+            for edge in json.loads(item["proposals"]):
+                lines.extend(
+                    [
+                        f"  {edge['edge']} [deferred] {edge['target']}: {edge['hypothesis']}",
+                        f"    Gain: {edge['gain']} · Cost: {edge['cost']}",
+                        f"    Falsification: {edge['falsification']}",
+                    ]
+                )
+        else:
+            lines.append(f"  Protocol: {report['protocol']}")
+        lines.append(f"  Evidence: {report['evidence']}")
+        lines.append("  Metrics: " + _values(report["metrics"]))
+    return "\n".join(lines)
 
 
 def run_label(run: Row) -> str:
@@ -226,6 +265,8 @@ def blockers(state: Row) -> dict[str, str]:
         else:
             action = f"Waiting for B. If unresolved, ask A to retry {key} (resolve)."
         result[key] = f"{question['visit']} · {action}\n{question['text']}"
+        if question.get("error"):
+            result[key] += f"\nB: {question['error']}"
     for key, visit in state.get("visits", {}).items():
         if visit.get("held") == key:
             result[key] = f"Branch paused. Ask A to resume {key} and its descendants."
@@ -241,10 +282,17 @@ def blockers(state: Row) -> dict[str, str]:
                     f"{item['visit']} queued. Check concurrent jobs and resource availability."
                 )
     status = run.get("status")
-    if status in {"failed", "interrupted", "limit"}:
+    if status == "draining":
+        result[run["run"]] = (
+            f"Planning stopped: {run['reason']} Waiting for outstanding tasks "
+            f"before ending as {run['target']}. Check /pending."
+        )
+    elif status in {"failed", "interrupted", "limit"}:
         result[run["run"]] = (
             f"Exploration stopped ({status}). Inspect /graph before starting another run."
         )
+        if run.get("error"):
+            result[run["run"]] += f"\n{run['error']}"
     elif status == "running" and not state["paused"]:
         if run["steps"] >= int(run["limit"]):
             result[run["run"]] = (
@@ -423,8 +471,8 @@ def render(command: str, state: Row, history: Iterable[Row]) -> str:
             break
         if event["kind"] in {"finished", "failed", "question"}:
             data = event["data"]
-            evidence[data["job"]] = (
-                data.get("answer") or data.get("error") or data.get("text", "")
+            evidence[data["job"]] = "\n".join(
+                data[key] for key in ("error", "answer", "text") if data.get(key)
             )
     lines = [_comparison(state, left, right)]
     for key in (left, right):
@@ -453,10 +501,7 @@ def render(command: str, state: Row, history: Iterable[Row]) -> str:
                     record = json.loads(job["measurement"])
                     lines.extend(
                         [
-                            textwrap.indent(
-                                evidence[jid].rpartition("HMZ_MEASURE:")[0].rstrip(),
-                                "    ",
-                            ),
+                            textwrap.indent(evidence[jid].rstrip(), "    "),
                             f"    Protocol: {record['protocol']}",
                             f"    Evidence: {record['evidence']}",
                             "    Metrics: " + _values(record["metrics"]),

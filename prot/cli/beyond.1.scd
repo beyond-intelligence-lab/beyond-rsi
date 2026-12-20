@@ -19,6 +19,9 @@ using graph init on a committed Git root or empty directory. An existing
 workspace reopens its bound graph; an explicit conflicting repo is refused.
 TASK is one initial console input. Console commands and confirmation rules
 are those of hmz-graph(1). Exit with /quit or EOF.
+Startup checks recorded replies for missed results without changing the
+graph. Use /reconcile to inspect suggestions. A startup notice is not
+a confirmation prompt and never replays work.
 Interactive terminals show Markdown replies, live activity and status.
 Ctrl+T toggles recent tool details at the prompt without submitting input.
 Write confirmations are always visible. Live previews contain only reply

@@ -4,7 +4,32 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from hmz.runtime.graph_sessions import converse
+from hmz.runtime.graph_sessions import converse, planner_turn
+
+
+def test_planner_replaces_the_rejected_native_session_only_after_correction() -> None:
+    client = MagicMock()
+    chats = client.chats
+    chats.start.return_value.chat = "fresh"
+    turn = chats.follow.return_value
+    turn.done, turn.failed = True, ""
+    turn.wait.return_value = "answer"
+    chats.ask.return_value = turn
+    previous = {"op": "invalid", "chat": "old"}
+    for failures, expected in [(1, "old"), (2, "fresh"), (3, "fresh")]:
+        _, chat = planner_turn(
+            client, "/repo", "copilot-rsi/test", "corrected goal", previous, failures
+        )
+        assert chat == expected
+        previous["chat"] = chat
+    chats.rest.assert_called_once_with("old")
+    chats.start.assert_called_once_with(
+        "/repo",
+        "corrected goal",
+        agent="copilot-rsi/test",
+        permission="read-only",
+        remember=False,
+    )
 
 
 def test_stream_reports_only_foreground_text_and_tools() -> None:

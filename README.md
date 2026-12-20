@@ -148,8 +148,17 @@ fresh confirmation. The console keeps the latest 20 errors, including
 the original error text, in `errors` in
 `${XDG_STATE_HOME:-$HOME/.local/state}/hmz/console/GRAPH.json`.
 During exploration, B can wait for a decision without polling the model.
-Malformed plans receive corrective feedback. After five consecutive invalid
-plans, B stops planning, drains outstanding jobs and reports failure to A.
+Malformed plans receive corrective feedback without copying the bad action
+back into the next state summary. After two consecutive invalid plans, B
+retries in a fresh session with the same goal, guidance and remaining budget.
+Wrapped empty `wait` and `done` responses
+are recognized. A blocked stop (`{"op":"done","params":{"blocked":"reason"}}`)
+ends as failed with its reason, not as successful completion. The dispatcher
+never guesses write parameters from free text. After five consecutive invalid
+plans, B stops planning and reports why immediately. While existing jobs
+drain, `status` shows `draining`, the reason and the intended final status.
+Resolve decisions and resume paused work as needed. Guidance and a new
+exploration must wait until the current run ends.
 Check `/graph` for the reason and `/pending` for decisions.
 Ask A to show the graph, list pending decisions or compare visits. For
 the same views without a model call, enter `/graph`, `/pending` or
@@ -185,7 +194,7 @@ verification and a fast-forward from the unchanged shared tip.
 
 A verification session that actually measured the candidate can append
 `HMZ_MEASURE: {"protocol":"FP32 v1 median ms","evidence":"trace #7","metrics":{"median_ms":12.5}}`
-as its last line after the verdict. `/research` shows the source job and
+on its own line. `/research` shows the source job and
 measurement; `/compare V2 V3` pairs common metrics only on matching protocols
 and known matching environment fingerprints for current verified commits.
 These remain session reports, not independent proof of the underlying data.
@@ -232,7 +241,25 @@ hmz graph history "$graph"
 For Copilot, add `copilot --acp` as a [custom CLI](https://humanfia.ai/humanize/user/gateways#add-a-cli-that-speaks-acp)
 named `copilot` and use `copilot/MODEL` with a model your CLI supports.
 The ACP adapter excludes Copilot's untagged connector startup notice from
-the reply. Verification still requires `PASS <commit>` on the first line.
+the reply. Progress text may precede or follow a standalone `PASS <commit>`
+or an `HMZ_` record. Use one unquoted, top-level marker outside code;
+the JSON payload may span lines or follow the marker in a JSON fence.
+Verification requires the exact candidate ID and rejects duplicate or
+conflicting verdicts. Quoted examples and inline or fenced code are not
+verdicts. A heading or emphasized `FAIL` vetoes acceptance; formatted
+`PASS` cannot grant it. Supply only one JSON object per marker.
+If a job reply fails parsing or validation, `hmz graph history` retains
+the original reply and the specific error together.
+
+On startup, `beyond` and `hmz graph console` check recorded replies for
+missed results without changing the graph. Use `/reconcile` to inspect
+them, then `/reconcile J4` (substitute the job ID) and confirm separately
+with `y`, or cancel with `n`. Each confirmation appends one correction;
+if the graph changed, preview again. Recovered proposals still need human
+selection. Only the latest verification on a live, unpublished visit can
+be corrected for the same candidate. Stale or conflicting results are for
+inspection only. Recovery never runs an agent, publishes or restarts B.
+
 `hmz graph observe "$graph" "$agent" "What is blocked?"` gives A the current
 summary. `hmz graph direct "$graph" "$agent" "Verify V1 and check the result is 5" --allow verify`
 lets B launch a separate verifier instead of calling `graph verify` yourself.
@@ -262,11 +289,15 @@ daemon leaves interrupted runs for inspection, not automatic replay.
 Publication is manual: check `verified` and use `hmz graph publish GRAPH VISIT`.
 
 Workers and verifiers can reply `HMZ_ASK: ...` to release resources and
-request a decision. `hmz graph feedback "$graph" b-only --conductor "$agent"`
+request a decision. For `HMZ_ASK:` and `HMZ_ANSWER:`, all remaining lines
+belong to the question or decision, including any qualifications.
+`hmz graph feedback "$graph" b-only --conductor "$agent"`
 keeps decisions with B (default); `b-first` escalates abstentions to the user,
 and `user` goes straight to the user. Use `hmz graph questions "$graph"`,
 `hmz graph resolve "$graph" Q1` to retry B or `hmz graph answer "$graph" Q1 "Use FP32"`
-for a user question. Decisions are included in subsequent jobs on that visit.
+for a user question. `ABSTAIN` with an explanation is still an abstention,
+even after `HMZ_ANSWER:`. Blocked and escalated decisions retain the original
+answer and error in graph history. Decisions are included in subsequent jobs on that visit.
 After a verifier asks, repeat `verify` to check the same frozen commit,
 even if the original worktree has changed.
 `hmz graph recover "$graph" J1` marks a stopped orphan failed without

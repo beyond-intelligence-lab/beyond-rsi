@@ -109,6 +109,11 @@ def test_replaced_run_and_original_error_history(tmp_path: Path) -> None:
         assert not console.actions
         assert console.state["errors"][-1]["op"] == "steer"
         assert console.state["errors"][-1]["run"] == "R14"
+        console.actions = [{"op": "steer", "params": {"message": "old goal"}}]
+        call.client.call.return_value = {"run": {"run": "R14", "status": "draining"}}
+        console.line("yes")
+        assert not console.actions
+        assert "/pending" in console.state["errors"][-1]["message"]
         for i in range(21):
             call.client.call.side_effect = ValueError(f"failure {i}\n原始信息")
             console.line("/graph")
@@ -352,6 +357,8 @@ def test_waits_follow_ownership_and_nested_pauses() -> None:
     state["queue"]["T1"]["status"] = "worked"
     state["run"]["last"] = {"op": "wait"}
     assert "guide B" in render("/pending", state, [])
+    state["run"].update(status="draining", target="failed", reason="invalid plans")
+    assert "invalid plans" in render("/pending", state, [])
     state["run"]["status"] = "done"
     terminal.update(state)
     assert not terminal.waits
