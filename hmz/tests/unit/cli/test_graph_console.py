@@ -16,6 +16,35 @@ from hmz.cli.graph_terminal import Terminal, preview, recent
 from hmz.cli.graph_views import receipt, render
 
 
+def test_prompt_distinguishes_active_models_and_default_effort() -> None:
+    with patch("hmz.cli.graph_terminal.parted") as parse:
+        parse.side_effect = [("org/model:8b", ""), ("other", "high")]
+        terminal = Terminal("demo", "cli@account/org/model:8b")
+        parse.assert_called_once_with("org/model:8b")
+        terminal.console = RichConsole(width=200)
+        state: Row = {
+            "paused": False,
+            "jobs": {},
+            "queue": {},
+            "questions": {},
+            "edges": {},
+            "visits": {},
+            "run": {
+                "status": "running",
+                "agent": "cli/other:high",
+                "limit": "continuous",
+            },
+        }
+        terminal.update(state)
+        with terminal.console.capture() as output:
+            terminal.console.print(terminal.prompt("", confirming=False, pending=0))
+        assert "model: org/model:8b · effort: default" in output.get()
+        assert "B: running (model: other · effort: high)" in output.get()
+        state["run"]["status"] = "done"
+        terminal.update(state)
+        assert "other" not in terminal.status
+
+
 def test_escape_discards_late_actions_only_from_the_foreground(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
     call.client.call.return_value = {
@@ -56,6 +85,18 @@ def test_escape_discards_late_actions_only_from_the_foreground(tmp_path: Path) -
         assert not console.actions
         assert console.sessions == {console.front: "existing", console.back: "report"}
         assert console.input_line.text == "draft"
+
+
+def test_cursor_edits_across_lines_and_restores_with_draft() -> None:
+    line = InputLine(["old"])
+    for char in "甲\n丙\x1bOD\x1b[D\x1b[A\x1b[B乙\x1bOC丁\x7f":
+        line.edit(char)
+    assert line.text == "甲乙\n丙"
+    assert line.cursor == 3
+    for char in "\x1b[D" * 8 + "\x7f首" + "\x1b[C" * 8 + "尾":
+        line.edit(char)
+    assert line.submit() == "首甲乙\n丙尾"
+    assert line.cursor == 0
 
 
 def test_input_history_stops_at_eight_and_restores_the_draft() -> None:

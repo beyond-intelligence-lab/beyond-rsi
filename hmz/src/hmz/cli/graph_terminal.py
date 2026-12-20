@@ -18,10 +18,29 @@ from rich.text import Text
 
 from hmz.cli.graph_views import Notice, blockers, proposals, run_label
 from hmz.cli.output import colours
+from hmz.model.agents import parted
 
 type Row = dict[str, Any]
 
 _LEVELS = {"ERROR": "red", "WARNING": "yellow", "STATUS": "cyan"}
+
+
+def _model(agent: str) -> str:
+    model, effort = parted(agent.partition("/")[2])
+    return f"model: {model or 'default'} · effort: {effort or 'default'}"
+
+
+def _draft(buffer: str, cursor: int) -> Text:
+    line = Text("❯ ", style="bold cyan")
+    line.append(buffer[:cursor], style="default")
+    tail = buffer[cursor:]
+    if not tail or tail.startswith("\n"):
+        line.append(" ", style="reverse")
+    else:
+        line.append(tail[0], style="reverse")
+        tail = tail[1:]
+    line.append(tail, style="default")
+    return line
 
 
 def _answer(raw: str) -> str:
@@ -94,9 +113,10 @@ def preview(raw: str) -> str:
 class Terminal:
     """A single foreground stream and the prompt below the current transcript."""
 
-    def __init__(self, graph: str) -> None:
+    def __init__(self, graph: str, agent: str = "") -> None:
         self.console = Console(no_color=not colours(), highlight=False, emoji=False)
         self.graph = graph
+        self.model = _model(agent)
         self.status = ""
         self.reviews: dict[str, Row] = {}
         self.announced: set[str] = set()
@@ -109,12 +129,22 @@ class Terminal:
         self.raw = ""
         self.started = 0.0
         self.spinner = Spinner("dots", style="cyan")
-        self.draft = ""
+        self.draft: tuple[str, int] = ("", 0)
 
     def update(self, state: dict[str, Any]) -> None:
         mode = "paused" if state["paused"] else run_label(state["run"])
         running = sum(j["status"] == "running" for j in state["jobs"].values())
-        self.status = f"B: {mode}  ·  {running} active jobs"
+        run = state["run"]
+        other = ""
+        if run.get("agent") and run.get("status") in {
+            "running",
+            "draining",
+            "finalizing",
+        }:
+            model = _model(run["agent"])
+            if model != self.model:
+                other = f" ({model})"
+        self.status = f"B: {mode}{other}  ·  {running} active jobs"
         self.reviews = proposals(state)
         self.announced.intersection_update(self.reviews)
         self.waits = blockers(state)
@@ -173,8 +203,11 @@ class Terminal:
         return Group(
             self.spinner,
             Text(words[-1600:]),
-            Text(self.status + "  ·  Esc: interrupt A  ·  Enter: replace", style="dim"),
-            Text("❯ " + self.draft, style="bold"),
+            Text(
+                f"A: {self.model}  ·  {self.status}  ·  Esc: interrupt A  ·  Enter: replace",
+                style="dim",
+            ),
+            _draft(*self.draft),
         )
 
     def thinking(self) -> Live:
@@ -205,9 +238,11 @@ class Terminal:
             self.reply(reply)
         self.console.rule("Resumed", style="dim")
 
-    def prompt(self, buffer: str, *, confirming: bool, pending: int) -> Group:
+    def prompt(
+        self, buffer: str, *, confirming: bool, pending: int, cursor: int | None = None
+    ) -> Group:
         mode = "confirm y/n" if confirming else "ready  ·  Ctrl+J: newline"
-        fields = [f"A: {mode}", self.status, self.graph]
+        fields = [f"A: {mode}  ·  {self.model}", self.status, self.graph]
         if pending:
             fields.append(f"{pending} notifications")
         if self.context:
@@ -219,9 +254,7 @@ class Terminal:
                 details = Text(
                     "\n".join(f"  > {name}" for name in self.tools), style="dim"
                 )
-        line = Text("❯ ", style="bold cyan")
-        line.append(buffer, style="default")
-        line.append(" ", style="reverse")
+        line = _draft(buffer, len(buffer) if cursor is None else cursor)
         bar = Text("  ·  ".join(fields), style="dim")
         if self.reviews:
             ids = ", ".join(list(self.reviews)[:4])

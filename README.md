@@ -126,7 +126,10 @@ jobs and context usage when reported. Press **Ctrl+T** at the prompt to
 toggle the last eight tool titles without submitting your input. Use **Up**
 and **Down** to browse up to eight nonempty inputs, including your messages
 from the restored conversation. New submissions replace the oldest entries.
-Down past the newest entry restores your unfinished draft. **Ctrl+J**
+Down past the newest entry restores your unfinished draft and cursor.
+**Left** and **Right** move across characters and line breaks, including
+while A replies. Typing and pasting insert at the cursor; Backspace
+removes the character to its left. **Ctrl+J**
 inserts a newline. **Shift+Enter** also works if the terminal sends a
 distinct key sequence. Terminals supporting bracketed paste keep a
 multiline paste in one editable draft, including while A replies.
@@ -145,7 +148,9 @@ an old version, install a compatible bubblewrap and let existing controllers
 exit when idle before retrying. This probe does not test Copilot sign-in.
 
 Open `hmz graph console GRAPH` for an existing local graph (default agent
-`copilot-rsi/gpt-6.1-sol`, override with `--agent`). Ask A about the graph
+`copilot-rsi/gpt-6.1-sol`, override with `--agent`). The terminal status
+line shows A's configured model and reasoning effort (`default` if unspecified),
+and B's when active and different. Ask A about the graph
 or tell it to guide B. The console shows proposed actions in order with
 their scope, arguments and planning limits. Type `y`, `yes`, `是` or `确认`
 to execute, or `n`, `no`, `否` or `取消` to cancel. Case and surrounding

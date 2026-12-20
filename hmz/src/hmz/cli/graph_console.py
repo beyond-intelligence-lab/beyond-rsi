@@ -18,6 +18,8 @@ from concurrent.futures import Future, wait
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, cast
 
+from rich.cells import cell_len
+
 from hmz import atomic, places
 from hmz.cli import graph_map, graph_views
 from hmz.rpc import Code
@@ -744,9 +746,10 @@ class Console:
                     opened.set_result(None)
 
         if terminal:
-            terminal.draft = self.input_line.text
+            terminal.draft = self.input_line.text, self.input_line.cursor
         else:
-            print("A … Esc: interrupt  ❯ ", end="", file=sys.stderr, flush=True)
+            keyboard.prompt = "A … Esc: interrupt  ❯ "
+            print(keyboard.prompt, end="", file=sys.stderr, flush=True)
         interrupted = False
         with terminal.thinking() if terminal else nullcontext():
             threading.Thread(target=follow, daemon=True).start()
@@ -777,6 +780,7 @@ class Console:
                 # Never arm a late action or send the next line into a busy chat.
                 wait((result,))
         if not terminal:
+            keyboard.finish_echo()
             print(file=sys.stderr, flush=True)
         if interrupted:
             self.emit("A 已中断。")
@@ -884,9 +888,10 @@ class InputLine:
 
     def __init__(self, history: Iterable[str] = ()) -> None:
         self.text = ""
+        self.cursor = 0
         self._history = deque((text for text in history if text.strip()), maxlen=8)
         self._offset = 0
-        self._draft = ""
+        self._draft = ("", 0)
         self._escape = ""
         self.pasting = False
 
@@ -895,9 +900,16 @@ class InputLine:
         text = self.text
         if text.strip():
             self._history.append(text)
-        self.text = self._draft = self._escape = ""
+        self.text = self._escape = ""
+        self.cursor = 0
+        self._draft = ("", 0)
         self._offset = 0
         return text
+
+    def insert(self, text: str) -> None:
+        """Insert text at the cursor without interpreting pasted keys."""
+        self.text = self.text[: self.cursor] + text + self.text[self.cursor :]
+        self.cursor += len(text)
 
     def edit(self, char: str) -> None:
         """Consume decoded characters, including split CSI and SS3 arrow keys."""
@@ -919,21 +931,30 @@ class InputLine:
             if sequence == "[200~":
                 self.pasting = True
             elif sequence in {"[13;2u", "[27;2;13~"}:
-                self.text += "\n"
+                self.insert("\n")
+            elif sequence in {"[D", "OD"}:
+                self.cursor = max(0, self.cursor - 1)
+            elif sequence in {"[C", "OC"}:
+                self.cursor = min(len(self.text), self.cursor + 1)
             elif char == "A" and self._offset < len(self._history):
                 if not self._offset:
-                    self._draft = self.text
+                    self._draft = self.text, self.cursor
                 self._offset += 1
                 self.text = self._history[-self._offset]
+                self.cursor = len(self.text)
             elif char == "B" and self._offset:
                 self._offset -= 1
-                self.text = (
-                    self._history[-self._offset] if self._offset else self._draft
-                )
+                if self._offset:
+                    self.text = self._history[-self._offset]
+                    self.cursor = len(self.text)
+                else:
+                    self.text, self.cursor = self._draft
         elif char in {"\x7f", "\b"}:
-            self.text = self.text[:-1]
+            if self.cursor:
+                self.cursor -= 1
+                self.text = self.text[: self.cursor] + self.text[self.cursor + 1 :]
         elif char == "\n" or char.isprintable():
-            self.text += char
+            self.insert(char)
 
 
 class Keyboard:
@@ -947,6 +968,39 @@ class Keyboard:
         self.eof = False
         self.buffer = b""
         self.paste = bytearray()
+        self.prompt = ""
+
+    def finish_echo(self) -> None:
+        """Leave the plain terminal cursor after the complete draft."""
+        line = self.console.input_line
+        if line.cursor < len(line.text):
+            print(
+                "\x1b[J" + line.text[line.cursor :], end="", file=sys.stderr, flush=True
+            )
+
+    def _echo(self, before: str, cursor: int) -> None:
+        line = self.console.input_line
+        if (
+            cursor == len(before)
+            and line.text.startswith(before)
+            and line.cursor == len(line.text)
+        ):
+            echo = line.text[cursor:]
+        else:
+            prefix = self.prompt + before[:cursor]
+            rows = prefix.count("\n")
+            if sys.stderr.isatty():
+                width = os.get_terminal_size(sys.stderr.fileno()).columns
+                if width:
+                    rows += sum(
+                        max(0, cell_len(row.expandtabs()) - 1) // width
+                        for row in prefix.split("\n")
+                    )
+            up = f"\x1b[{rows}A" if rows else ""
+            echo = "\r" + up + "\x1b[J" + self.prompt + line.text[: line.cursor]
+            if line.cursor < len(line.text):
+                echo += "\x1b7" + line.text[line.cursor :] + "\x1b8"
+        print(echo, end="", file=sys.stderr, flush=True)
 
     def read(self, timeout: float) -> str:
         if not self.buffer and not select.select([self.fd], [], [], timeout)[0]:
@@ -958,7 +1012,7 @@ class Keyboard:
         if not self.buffer:
             self.eof = True
             return "eof"
-        before = line.text
+        before, cursor = line.text, line.cursor
         if line.pasting:
             # The closing delimiter can straddle reads; keep subsequent keys separate.
             start = max(0, len(self.paste) - len(_PASTE_END) + 1)
@@ -972,22 +1026,15 @@ class Keyboard:
             self.paste.clear()
             line.pasting = False
             text = text.replace("\r\n", "\n").replace("\r", "\n")
-            line.text += "".join(c for c in text if c.isprintable() or c in "\n\t")
+            line.insert("".join(c for c in text if c.isprintable() or c in "\n\t"))
         else:
             key = self._key()
             if key != "edit":
                 return key
         if self.console.terminal:
-            self.console.terminal.draft = line.text
-        elif line.text != before:
-            prompt = "" if self.console.call.json else "❯ "
-            if line.text.startswith(before):
-                echo = line.text[len(before) :]
-            else:
-                rows = before.count("\n")
-                up = f"\x1b[{rows}A" if rows else ""
-                echo = "\r" + up + "\x1b[J" + prompt + line.text
-            print(echo, end="", file=sys.stderr, flush=True)
+            self.console.terminal.draft = line.text, line.cursor
+        elif line.text != before or line.cursor != cursor:
+            self._echo(before, cursor)
         return "edit"
 
     def _key(self) -> str:
@@ -1021,13 +1068,16 @@ class Keyboard:
         while not self.eof:
             if not self.submit:
                 if not terminal:
-                    print(prompt + line.text, end="", file=sys.stderr, flush=True)
+                    self.prompt = prompt
+                    print(prompt, end="", file=sys.stderr, flush=True)
+                    self._echo("", 0)
                 with terminal.input_frame() if terminal else nullcontext() as frame:
                     while True:
                         if terminal and frame:
                             frame.update(
                                 terminal.prompt(
                                     line.text,
+                                    cursor=line.cursor,
                                     confirming=bool(console.actions),
                                     pending=len(console.state["pending"]),
                                 ),
@@ -1052,6 +1102,7 @@ class Keyboard:
             if terminal:
                 terminal.console.print("❯ " + line.text, markup=False, style="bold")
             elif not self.submit:
+                self.finish_echo()
                 print(file=sys.stderr, flush=True)
             self.submit = False
             console.line(line.submit())
@@ -1067,7 +1118,7 @@ def interact(console: Console, task: str | None = None) -> None:
     ):
         from hmz.cli.graph_terminal import Terminal
 
-        console.terminal = Terminal(console.call.graph)
+        console.terminal = Terminal(console.call.graph, console.agent)
         console.terminal.update(console.rpc("status"))
     console.emit(
         f"A | {console.call.graph} | {console.agent} | "

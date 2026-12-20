@@ -153,6 +153,7 @@ def usage(data: Row) -> str:
 
 HELP = """\
 Enter           Send the whole draft; Ctrl+J inserts a newline
+Left / Right    Move the cursor through the draft, including across lines
 Paste           Keep multiple lines in the draft on bracketed-paste terminals
 /graph          Show visits and exploration paths
 /research       Inspect reported evidence, proposals and patch usage

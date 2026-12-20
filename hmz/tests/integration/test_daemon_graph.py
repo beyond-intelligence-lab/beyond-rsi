@@ -900,7 +900,10 @@ def test_multiline_terminal_input(
             if text == "start":
                 os.write(
                     master,
-                    "前缀\x1b[200~行1\r\n行2\ry\n/quit\n\x1b[201~末尾\n下一行\x1b[13;2u结束\r/quit\r".encode(),
+                    (
+                        "前缀尾\x1b[D\x1b[200~行1\r\n行2\ry\n/quit\n\x1b[201~"
+                        "末\x1b[C\n下一行\x1b[13;2u结束\r/quit\r"
+                    ).encode(),
                 )
             else:
                 sent.append(text)
@@ -927,7 +930,10 @@ def test_multiline_terminal_input(
 
 @pytest.mark.parametrize(
     ("keys", "rich"),
-    [("新指令\r", False), ("\x1b[200~改为\r\n新指令\x1b[201~\x1b[A\x1b[B\x1b\r", True)],
+    [
+        ("新令\x1b[D指\r", False),
+        ("\x1b[200~改为\r\n新令\x1b[201~\x1b[D\x1b[A\x1b[B指\x1b\r", True),
+    ],
 )
 def test_interrupt_foreground_chat(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keys: str, rich: bool
