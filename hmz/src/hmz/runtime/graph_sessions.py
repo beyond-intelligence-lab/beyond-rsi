@@ -44,6 +44,7 @@ def converse(
     chat: str = "",
     *,
     progress: Callable[[str, str], None] | None = None,
+    opened: Callable[[str, str, str], None] | None = None,
 ) -> tuple[str, str]:
     """Keep native chats warm. A new unsupported chat is released after its turn."""
     chats = client.chats
@@ -60,6 +61,8 @@ def converse(
         chat = started.chat
         turn = chats.follow(started.workspace, started.slot)
     with turn:
+        if opened is not None:
+            opened(chat, turn.workspace, turn.slot)
         if progress is None:
             answer = turn.wait()
         else:

@@ -123,9 +123,19 @@ replay tasks. Use `/quit` to leave.
 In an interactive terminal A previews streamed text when available, then
 renders the final reply as Markdown. The prompt shows B's state, running
 jobs and context usage when reported. Press **Ctrl+T** at the prompt to
-toggle the last eight tool titles without submitting your input. Proposed
-writes always stay visible and require explicit confirmation. Piped and JSON output omit
-the temporary frames.
+toggle the last eight tool titles without submitting your input. Use **Up**
+and **Down** to browse up to eight nonempty inputs, including your messages
+from the restored conversation. New submissions replace the oldest entries.
+Down past the newest entry restores your unfinished draft. **Ctrl+J**
+inserts a newline. **Shift+Enter** also works if the terminal sends a
+distinct key sequence. Terminals supporting bracketed paste keep a
+multiline paste in one editable draft, including while A replies.
+Press **Enter** to send the entire draft. **Esc** stops just A's foreground turn, keeping the chat
+and draft. **Enter** with a nonempty line interrupts A and submits the
+new input. Interrupted replies cannot arm a confirmation. **Ctrl+C** exits
+the console. Neither shortcut stops B or its workers.
+Proposed writes always stay visible and require
+explicit confirmation. Piped and JSON output omit the temporary frames.
 
 Run `beyond doctor` to check the local daemon and launch a read-only sandbox
 without invoking a model or opening a workspace. On Linux, new controllers

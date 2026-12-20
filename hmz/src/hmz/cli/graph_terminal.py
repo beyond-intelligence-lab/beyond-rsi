@@ -107,6 +107,7 @@ class Terminal:
         self.raw = ""
         self.started = 0.0
         self.spinner = Spinner("dots", style="cyan")
+        self.draft = ""
 
     def update(self, state: dict[str, Any]) -> None:
         mode = "paused" if state["paused"] else run_label(state["run"])
@@ -161,7 +162,12 @@ class Terminal:
         self.spinner.update(
             text=Text(f"A  {label}  {elapsed:.0f}s  ·  Tools: {self.calls}")
         )
-        return Group(self.spinner, Text(words[-1600:]), Text(self.status, style="dim"))
+        return Group(
+            self.spinner,
+            Text(words[-1600:]),
+            Text(self.status + "  ·  Esc: interrupt A  ·  Enter: replace", style="dim"),
+            Text("❯ " + self.draft, style="bold"),
+        )
 
     def thinking(self) -> Live:
         """Redraw at a fixed rate instead of repainting on every token."""
@@ -192,7 +198,7 @@ class Terminal:
         self.console.rule("Resumed", style="dim")
 
     def prompt(self, buffer: str, *, confirming: bool, pending: int) -> Group:
-        mode = "confirm y/n" if confirming else "ready"
+        mode = "confirm y/n" if confirming else "ready  ·  Ctrl+J: newline"
         fields = [f"A: {mode}", self.status, self.graph]
         if pending:
             fields.append(f"{pending} notifications")

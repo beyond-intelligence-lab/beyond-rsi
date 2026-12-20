@@ -1,10 +1,14 @@
 """Research from CLI to a real daemon, a local Git branch and stand-in agents."""
 
+import argparse
 import io
 import json
+import os
 import shutil
 import subprocess
+import termios
 import time
+import tty
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +17,9 @@ from jsonschema import Draft202012Validator
 
 from hmz import cli, places
 from hmz.cli import beyond
+from hmz.cli.graph_console import Console, Keyboard, interact
+from hmz.cli.graph_terminal import Terminal
+from hmz.cli.tree import Call
 from tests.integration.doubles_core import AGENT, install
 
 pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("daemon")]
@@ -388,6 +395,99 @@ def test_graph(
     assert '"paused"' not in accepted
     assert run("status")["paused"]
     assert "foreground_output" in console("/usage\n/quit\n")
+
+
+def test_multiline_terminal_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    call = Call(("graph", "console"), argparse.Namespace(graph="demo", agent=AGENT))
+    master, slave = os.openpty()
+    try:
+        call.client.call("graph.init", {"graph": "demo", "repo": str(repo)})
+        console = Console(call)
+        sent: list[str] = []
+
+        def receive(text: str) -> None:
+            if text == "start":
+                os.write(
+                    master,
+                    "前缀\x1b[200~行1\r\n行2\ry\n/quit\n\x1b[201~末尾\n下一行\x1b[13;2u结束\r/quit\r".encode(),
+                )
+            else:
+                sent.append(text)
+
+        monkeypatch.setattr(console, "line", receive)
+        saved = termios.tcgetattr(slave)
+        with (
+            os.fdopen(slave, "r", closefd=False) as stdin,
+            os.fdopen(slave, "w", closefd=False) as stderr,
+        ):
+            monkeypatch.setattr("sys.stdin", stdin)
+            monkeypatch.setattr("sys.stderr", stderr)
+            interact(console, "start")
+        assert termios.tcgetattr(slave) == saved
+        assert sent == ["前缀行1\n行2\ny\n/quit\n末尾\n下一行\n结束"]
+        output = os.read(master, 4096)
+        assert b"\x1b[?2004h" in output
+        assert b"\x1b[?2004l" in output
+    finally:
+        os.close(master)
+        os.close(slave)
+        call.close()
+
+
+@pytest.mark.parametrize(
+    ("keys", "rich"),
+    [("新指令\r", False), ("\x1b[200~改为\r\n新指令\x1b[201~\x1b[A\x1b[B\x1b\r", True)],
+)
+def test_interrupt_foreground_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keys: str, rich: bool
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            """def answer(said):
+    if said.endswith("slow"):
+        import time
+        time.sleep(20)
+        return '{"text":"late","actions":[{"op":"pause","params":{}}]}'
+    if said.endswith("新指令"):
+        return '{"text":"replacement"}'""",
+        )
+    )
+    call = Call(("graph", "console"), argparse.Namespace(graph="demo", agent=AGENT))
+    master, slave = os.openpty()
+    try:
+        tty.setraw(slave)
+        call.client.call("graph.init", {"graph": "demo", "repo": str(repo)})
+        console = Console(call)
+        console.keyboard = Keyboard(console, slave)
+        replies: list[str] = []
+
+        def emit(text: str) -> None:
+            replies.append(text)
+            if "中断" not in text:
+                os.write(master, b"/quit\r")
+
+        monkeypatch.setattr(console, "emit", emit)
+        if rich:
+            console.terminal = Terminal("demo")
+            monkeypatch.setattr(console.terminal, "reply", emit)
+        os.write(master, b"slow\r" + keys.encode())
+        before = time.monotonic()
+        console.keyboard.run(None)
+        assert time.monotonic() - before < 15
+        assert replies == ["A 已中断。", "replacement" if rich else "\nA  replacement"]
+        assert not console.actions
+        assert not console.rpc("status")["paused"]
+        assert len(call.client.chats.list(workspace=str(repo)).chats) == 1
+    finally:
+        os.close(master)
+        os.close(slave)
+        call.close()
 
 
 def test_reconcile_legacy_replies_on_resume(

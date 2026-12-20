@@ -3,15 +3,89 @@
 import heapq
 import json
 from pathlib import Path
+from threading import Event
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from rich.console import Console as RichConsole
 
-from hmz.cli.graph_console import Console, Row, enqueue, estimate, remember
+from hmz.cli.graph_console import Console, InputLine, Row, enqueue, estimate, remember
 from hmz.cli.graph_map import diagram
 from hmz.cli.graph_terminal import Terminal, preview, recent
 from hmz.cli.graph_views import receipt, render
+
+
+def test_escape_discards_late_actions_only_from_the_foreground(tmp_path: Path) -> None:
+    call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
+    call.client.call.return_value = {
+        "repo": "demo",
+        "revision": 1,
+        "questions": {},
+        "paused": False,
+        "run": {},
+        "visits": {},
+        "jobs": {},
+        "queue": {},
+        "edges": {},
+    }
+    stopped = Event()
+
+    def stop(workspace: str, slot: str) -> None:
+        stopped.set()
+
+    call.client.chats.stop.side_effect = stop
+
+    def reply(*args: Any, **kwargs: Any) -> tuple[str, str]:
+        kwargs["opened"](args[4], "repo", "chat:front")
+        assert stopped.wait(2)
+        return '{"text":"late","actions":[{"op":"pause","params":{}}]}', args[4]
+
+    with (
+        patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
+        patch("hmz.cli.graph_console.atomic.writes"),
+        patch("hmz.cli.graph_console.converse", side_effect=reply),
+    ):
+        console = Console(call)
+        console.sessions.update({console.front: "existing", console.back: "report"})
+        console.keyboard = MagicMock(submit=False)
+        console.keyboard.read.return_value = "escape"
+        console.input_line.text = "draft"
+        console.line("slow")
+        call.client.chats.stop.assert_called_once_with("repo", "chat:front")
+        assert not console.actions
+        assert console.sessions == {console.front: "existing", console.back: "report"}
+        assert console.input_line.text == "draft"
+
+
+def test_input_history_stops_at_eight_and_restores_the_draft() -> None:
+    line = InputLine(f"命令 {number}" for number in range(8))
+
+    def type_keys(keys: str) -> str:
+        for char in keys:
+            line.edit(char)
+        return line.text
+
+    up, down = "\x1b[A", "\x1b[B"
+    assert type_keys(up) == "命令 7"
+    assert type_keys(down) == ""
+    for number in (8, 9):
+        type_keys(f"命令 {number}")
+        line.submit()
+    type_keys("  ")
+    line.submit()
+    draft = "  未提交的输入 "
+    assert type_keys(draft + down) == draft
+    assert type_keys(up) == "命令 9"
+    assert type_keys(up * 8) == "命令 2"
+    assert type_keys(down * 7) == "命令 9"
+    assert type_keys(down * 2) == draft
+    assert type_keys("\x1bOA\x7fX\x1bOB") == draft
+    assert type_keys(up) == "命令 9"
+    type_keys("\x7fX")
+    assert line.submit() == "命令 X"
+    assert type_keys(up) == "命令 X"
+    assert type_keys(down) == ""
 
 
 @pytest.mark.parametrize(
@@ -156,6 +230,12 @@ def test_restore_only_displays_foreground_prose(tmp_path: Path) -> None:
     console.restore()
     call.client.chats.get.assert_called_once_with("front", trace=True)
     terminal.restore.assert_called_once_with([("你好\n第二行", "**你好**")])
+    for char in "草稿\x1b[A":
+        console.input_line.edit(char)
+    assert console.input_line.text == "你好\n第二行"
+    for char in "\x1b[B":
+        console.input_line.edit(char)
+    assert console.input_line.text == "草稿"
     assert not console.actions
     call.client.call.assert_not_called()
     call.client.chats.get.side_effect = ValueError("missing")

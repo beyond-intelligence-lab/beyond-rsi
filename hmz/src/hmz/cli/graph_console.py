@@ -13,16 +13,19 @@ import termios
 import threading
 import time
 import tty
-from concurrent.futures import Future
+from collections import deque
+from concurrent.futures import Future, wait
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, cast
 
 from hmz import atomic, places
 from hmz.cli import graph_map, graph_views
+from hmz.rpc import Code
 from hmz.runtime.graph_sessions import converse, native, snapshots, totals
 from hmz.sdk import Refused
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
     from hmz.cli.graph_terminal import Terminal
     from hmz.cli.tree import Call
@@ -34,6 +37,7 @@ _EXCERPT = 1000
 _IDLE = 5
 _DEFAULT_STEPS = 100
 _ERROR_LIMIT = 20
+_PASTE_END = b"\x1b[201~"
 _BUDGET = re.compile(
     r"(?<![\d.])(\d+)\s*(?:个?规划)?(?:步|轮|(?:planning\s+)?(?:steps?|turns?|rounds?)\b)"
     r"|(?:--steps\b|steps\s*[:=]|步数上限[\uFF1A:]?)\s*(\d+)",
@@ -239,6 +243,8 @@ class Console:
         self.guided_run = ""
         self.restart_steps = _DEFAULT_STEPS
         self.terminal: Terminal | None = None
+        self.input_line = InputLine()
+        self.keyboard: Keyboard | None = None
         self.agent = call.agent or "copilot-rsi/gpt-6.1-sol"
         graph = self.rpc("show")
         self.repo = graph["repo"]
@@ -310,7 +316,7 @@ class Console:
         usage[key] = usage.get(key, 0) + estimate(text)
 
     def restore(self) -> None:
-        """Redraw history without submitting input or restoring a confirmation."""
+        """Restore visible turns and recallable user input, never confirmations."""
         if not self.terminal:
             return
         from hmz.cli.graph_terminal import recent
@@ -323,6 +329,7 @@ class Console:
             self.record_error("restore", error)
             self.save()
             turns = []
+        self.input_line = InputLine(user for user, _ in turns)
         if chat and not turns:
             self.emit("A's previous messages are unavailable. No tasks were replayed.")
         else:
@@ -539,10 +546,9 @@ class Console:
                         row["compact"] for row in records.values()
                     ):
                         raise Refused("The active harness has not advertised /compact.")
-                    reply, _ = converse(
-                        self.call.client, self.repo, self.agent, text, chat
-                    )
-                    self.emit(reply)
+                    result = self.foreground(text, chat)
+                    if result is not None:
+                        self.emit(result[0])
                 else:
                     data = {**self.usage(), "auto_compact": "harness"}
                     self.emit(
@@ -587,19 +593,10 @@ class Console:
         )
         if self.terminal:
             self.terminal.update(state)
-            with self.terminal.thinking():
-                answer, chat = converse(
-                    self.call.client,
-                    self.repo,
-                    self.agent,
-                    prompt,
-                    chat,
-                    progress=self.terminal.progress,
-                )
-        else:
-            answer, chat = converse(
-                self.call.client, self.repo, self.agent, prompt, chat
-            )
+        result = self.foreground(prompt, chat)
+        if result is None:
+            return
+        answer, chat = result
         if chat:
             self.sessions[self.front] = chat
         records = snapshots(self.call.client, chat)
@@ -647,6 +644,79 @@ class Console:
         if actions:
             self.confirmation(actions)
             self.actions = actions
+
+    def foreground(self, prompt: str, chat: str) -> tuple[str, str] | None:
+        """Keep terminal input on the main thread while following A's turn."""
+        keyboard = self.keyboard
+        client = self.call.client
+        if keyboard is None:
+            return converse(client, self.repo, self.agent, prompt, chat)
+        terminal = self.terminal
+        opened: Future[tuple[str, str, str] | None] = Future()
+        result: Future[tuple[str, str]] = Future()
+
+        def follow() -> None:
+            try:
+                reply = converse(
+                    client,
+                    self.repo,
+                    self.agent,
+                    prompt,
+                    chat,
+                    progress=terminal.progress
+                    if terminal and self.operation == "A"
+                    else None,
+                    opened=lambda name, workspace, slot: opened.set_result(
+                        (name, workspace, slot)
+                    ),
+                )
+            except Exception as error:  # noqa: BLE001 -- propagate to the input thread
+                result.set_exception(error)
+            else:
+                result.set_result(reply)
+            finally:
+                if not opened.done():
+                    opened.set_result(None)
+
+        if terminal:
+            terminal.draft = self.input_line.text
+        else:
+            print("A … Esc: interrupt  ❯ ", end="", file=sys.stderr, flush=True)
+        interrupted = False
+        with terminal.thinking() if terminal else nullcontext():
+            threading.Thread(target=follow, daemon=True).start()
+            while not result.done():
+                key = keyboard.read(0.05)
+                if key == "enter" and self.input_line.text.strip():
+                    keyboard.submit = True
+                if key in {"escape", "eof"} or keyboard.submit:
+                    interrupted = True
+                    break
+            if interrupted:
+                # Cancellation can arrive before chat.start returns its slot.
+                if target := opened.result():
+                    name, workspace, slot = target
+                    self.sessions[self.front] = name
+                    replace, keyboard.submit = keyboard.submit, False
+                    while not result.done():
+                        try:
+                            client.chats.stop(workspace, slot)
+                        except Refused as error:
+                            if error.code != Code.CONFLICT:
+                                raise
+                            # A new host can be attached before its first turn opens.
+                            wait((result,), timeout=0.1)
+                        else:
+                            break
+                    keyboard.submit = replace
+                # Never arm a late action or send the next line into a busy chat.
+                wait((result,))
+        if not terminal:
+            print(file=sys.stderr, flush=True)
+        if interrupted:
+            self.emit("A 已中断。")
+            return None
+        return result.result()
 
     def confirmation(self, actions: list[Row]) -> None:
         """Show a plan before arming it, keeping the JSON interface unchanged."""
@@ -740,6 +810,184 @@ def run(call: Call) -> None:
     interact(Console(call))
 
 
+class InputLine:
+    """One editable prompt with up to eight restored or newly submitted inputs."""
+
+    def __init__(self, history: Iterable[str] = ()) -> None:
+        self.text = ""
+        self._history = deque((text for text in history if text.strip()), maxlen=8)
+        self._offset = 0
+        self._draft = ""
+        self._escape = ""
+        self.pasting = False
+
+    def submit(self) -> str:
+        """Return the displayed input and start a new draft."""
+        text = self.text
+        if text.strip():
+            self._history.append(text)
+        self.text = self._draft = self._escape = ""
+        self._offset = 0
+        return text
+
+    def edit(self, char: str) -> None:
+        """Consume decoded characters, including split CSI and SS3 arrow keys."""
+        if not char:
+            return
+        if char == "\x1b":
+            self._escape = char
+            return
+        if self._escape == "\x1b":
+            self._escape = char if char in {"[", "O"} else ""
+            if self._escape:
+                return
+        if self._escape:
+            if not ("@" <= char <= "~"):
+                self._escape += char
+                return
+            sequence = self._escape + char
+            self._escape = ""
+            if sequence == "[200~":
+                self.pasting = True
+            elif sequence in {"[13;2u", "[27;2;13~"}:
+                self.text += "\n"
+            elif char == "A" and self._offset < len(self._history):
+                if not self._offset:
+                    self._draft = self.text
+                self._offset += 1
+                self.text = self._history[-self._offset]
+            elif char == "B" and self._offset:
+                self._offset -= 1
+                self.text = (
+                    self._history[-self._offset] if self._offset else self._draft
+                )
+        elif char in {"\x7f", "\b"}:
+            self.text = self.text[:-1]
+        elif char == "\n" or char.isprintable():
+            self.text += char
+
+
+class Keyboard:
+    """One decoder and draft across the idle prompt and streaming replies."""
+
+    def __init__(self, console: Console, fd: int) -> None:
+        self.console = console
+        self.fd = fd
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.submit = False
+        self.eof = False
+        self.buffer = b""
+        self.paste = bytearray()
+
+    def read(self, timeout: float) -> str:
+        if not self.buffer and not select.select([self.fd], [], [], timeout)[0]:
+            return "idle"
+        line = self.console.input_line
+        if not self.buffer:
+            self.buffer = os.read(self.fd, 4096 if line.pasting else 1)
+        self.console.last = time.monotonic()
+        if not self.buffer:
+            self.eof = True
+            return "eof"
+        before = line.text
+        if line.pasting:
+            # The closing delimiter can straddle reads; keep subsequent keys separate.
+            start = max(0, len(self.paste) - len(_PASTE_END) + 1)
+            self.paste.extend(self.buffer)
+            self.buffer = b""
+            end = self.paste.find(_PASTE_END, start)
+            if end < 0:
+                return "edit"
+            text = self.paste[:end].decode("utf-8", "replace")
+            self.buffer = bytes(self.paste[end + len(_PASTE_END) :])
+            self.paste.clear()
+            line.pasting = False
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+            line.text += "".join(c for c in text if c.isprintable() or c in "\n\t")
+        else:
+            key = self._key()
+            if key != "edit":
+                return key
+        if self.console.terminal:
+            self.console.terminal.draft = line.text
+        elif line.text != before:
+            prompt = "" if self.console.call.json else "❯ "
+            if line.text.startswith(before):
+                echo = line.text[len(before) :]
+            else:
+                rows = before.count("\n")
+                up = f"\x1b[{rows}A" if rows else ""
+                echo = "\r" + up + "\x1b[J" + prompt + line.text
+            print(echo, end="", file=sys.stderr, flush=True)
+        return "edit"
+
+    def _key(self) -> str:
+        byte, self.buffer = self.buffer[:1], self.buffer[1:]
+        if byte == b"\x04":
+            self.eof = True
+            return "eof"
+        terminal = self.console.terminal
+        if byte == b"\x1b":
+            if not self.buffer:
+                if not select.select([self.fd], [], [], 0.05)[0]:
+                    return "escape"
+                self.buffer = os.read(self.fd, 1)
+            if self.buffer[:1] not in {b"[", b"O"}:
+                return "escape"
+        char = self.decoder.decode(byte)
+        if char == "\r":
+            return "enter"
+        if char == "\x14" and terminal:
+            terminal.expanded = not terminal.expanded
+            return "edit"
+        self.console.input_line.edit(char)
+        return "edit"
+
+    def run(self, task: str | None) -> None:
+        console, terminal = self.console, self.console.terminal
+        line = console.input_line
+        prompt = "" if console.call.json else "❯ "
+        if task:
+            console.line(task)
+        while not self.eof:
+            if not self.submit:
+                if not terminal:
+                    print(prompt + line.text, end="", file=sys.stderr, flush=True)
+                with terminal.input_frame() if terminal else nullcontext() as frame:
+                    while True:
+                        if terminal and frame:
+                            frame.update(
+                                terminal.prompt(
+                                    line.text,
+                                    confirming=bool(console.actions),
+                                    pending=len(console.state["pending"]),
+                                ),
+                                refresh=True,
+                            )
+                        key = self.read(1)
+                        if key == "idle":
+                            pending = console.report
+                            console.tick(typing=bool(line.text) or line.pasting)
+                            if (
+                                not terminal
+                                and pending is not None
+                                and console.report is None
+                            ):
+                                print(prompt, end="", file=sys.stderr, flush=True)
+                        elif key == "eof":
+                            return
+                        elif key == "enter":
+                            break
+            if line.text.strip() == "/quit":
+                return
+            if terminal:
+                terminal.console.print("❯ " + line.text, markup=False, style="bold")
+            elif not self.submit:
+                print(file=sys.stderr, flush=True)
+            self.submit = False
+            console.line(line.submit())
+
+
 def interact(console: Console, task: str | None = None) -> None:
     """Share the foreground input loop between both local entry points."""
     if (
@@ -764,89 +1012,31 @@ def interact(console: Console, task: str | None = None) -> None:
         console.emit(f"History check unavailable: {error}. Check the daemon version.")
     if console.terminal:
         console.terminal.announce_reviews()
-    if task:
-        if task.strip() == "/quit":
-            return
-        console.line(task)
+    if task and task.strip() == "/quit":
+        return
     if not sys.stdin.isatty():
+        if task:
+            console.line(task)
         for line in sys.stdin:
             if line.strip() == "/quit":
                 break
             console.line(line)
         return
     fd = sys.stdin.fileno()
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
     previous = tty.setcbreak(fd, termios.TCSANOW)
-    buffer = ""
-    prompt = "" if console.call.json else "❯ "
+    output = sys.stderr if sys.stderr.isatty() else sys.stdout
+    bracketed = output.isatty() and (output is sys.stderr or not console.call.json)
     try:
-        if console.terminal:
-            _interactive(console, console.terminal, fd)
-            return
-        print(prompt, end="", file=sys.stderr, flush=True)
-        while True:
-            if not select.select([fd], [], [], 1)[0]:
-                pending = console.report
-                console.tick(typing=bool(buffer))
-                if pending is not None and console.report is None:
-                    print(prompt, end="", file=sys.stderr, flush=True)
-                continue
-            byte = os.read(fd, 1)
-            if not byte or byte == b"\x04":
-                break
-            char = decoder.decode(byte)
-            console.last = time.monotonic()
-            if char in {"\n", "\r"}:
-                print(file=sys.stderr, flush=True)
-                if buffer.strip() == "/quit":
-                    break
-                console.line(buffer)
-                buffer = ""
-                print(prompt, end="", file=sys.stderr, flush=True)
-            elif char in {"\x7f", "\b"} and buffer:
-                buffer = buffer[:-1]
-                print(
-                    "\r\x1b[2K" + prompt + buffer, end="", file=sys.stderr, flush=True
-                )
-            elif char.isprintable():
-                buffer += char
-                print(char, end="", file=sys.stderr, flush=True)
+        # Keep Enter (CR) distinct from Ctrl+J (LF).
+        attrs = termios.tcgetattr(fd)
+        attrs[0] &= ~(termios.ICRNL | termios.INLCR | termios.IGNCR)
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        if bracketed:
+            print("\x1b[?2004h", file=output, end="", flush=True)
+        console.keyboard = Keyboard(console, fd)
+        console.keyboard.run(task)
     finally:
+        console.keyboard = None
         termios.tcsetattr(fd, termios.TCSANOW, previous)
-
-
-def _interactive(console: Console, terminal: Terminal, fd: int) -> None:
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
-    buffer = ""
-    while True:
-        with terminal.input_frame() as frame:
-            while True:
-                frame.update(
-                    terminal.prompt(
-                        buffer,
-                        confirming=bool(console.actions),
-                        pending=len(console.state["pending"]),
-                    ),
-                    refresh=True,
-                )
-                if not select.select([fd], [], [], 1)[0]:
-                    console.tick(typing=bool(buffer))
-                    continue
-                byte = os.read(fd, 1)
-                if not byte or byte == b"\x04":
-                    return
-                char = decoder.decode(byte)
-                console.last = time.monotonic()
-                if char in {"\n", "\r"}:
-                    break
-                if char == "\x14":
-                    terminal.expanded = not terminal.expanded
-                elif char in {"\x7f", "\b"}:
-                    buffer = buffer[:-1]
-                elif char.isprintable():
-                    buffer += char
-        if buffer.strip() == "/quit":
-            return
-        terminal.console.print("❯ " + buffer, markup=False, style="bold")
-        console.line(buffer)
-        buffer = ""
+        if bracketed:
+            print("\x1b[?2004l", file=output, end="", flush=True)
