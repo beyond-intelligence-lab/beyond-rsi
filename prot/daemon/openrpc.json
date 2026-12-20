@@ -8900,7 +8900,7 @@
     {
       "name": "graph.feedback",
       "summary": "Set policy user, b-first or b-only (default), and optional decision agent for future questions.",
-      "description": "Set policy user, b-first or b-only (default), and optional decision agent for future questions. Returns policy and conductor. Unknown graph, invalid input or conflicting state: 400.",
+      "description": "Set policy user, b-first or b-only (default), and optional decision agent for future questions. b-only resolves autonomously as in graph.resolve; b-first escalates failure or abstention; user waits for human input. Returns policy and conductor. Unknown graph, invalid input or conflicting state: 400.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9077,8 +9077,8 @@
     },
     {
       "name": "graph.resolve",
-      "summary": "Retry a pending B question in a fresh read-only chat.",
-      "description": "Retry a pending B question in a fresh read-only chat. Accept one nonempty HMZ_ANSWER: on an unquoted top-level line outside inline and block code, including after prose. ABSTAIN with an explanation, including after HMZ_ANSWER:, is abstention. Blocked and escalated events retain the original answer and error. Returns question, by and reply when answered; otherwise question and route (user on b-first fallback, B on b-only). Unknown graph, invalid input or conflicting state: 400.",
+      "summary": "Resolve a pending B question under its recorded policy.",
+      "description": "Includes previously blocked b-only questions. b-only grants simple permission requests locally; for choices and open questions B must select the best supported course using relevant historical evidence. A fresh read-only decision chat accepts one nonempty HMZ_ANSWER: on an unquoted top-level line outside inline and block code, including after prose. ABSTAIN with an explanation is abstention. On failure, abstention, malformed reply or deferral to a human, b-only records a local instruction to choose autonomously and verify missing evidence without inventing it. It never escalates, authorizes graph writes or restarts exploration. A closed b-only question leaves the job and assignment ready for continuation. Fallback and escalation retain original answer and error in history. Returns question, by (B or policy) and reply when answered; otherwise question and route (user on b-first fallback). Unknown graph, invalid input or conflicting state: 400.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9254,7 +9254,7 @@
     {
       "name": "graph.explore",
       "summary": "Start one daemon-local bounded exploration per graph.",
-      "description": "Start one daemon-local bounded exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. B may propose deferred edges but cannot approve proposals. An unambiguous wrapped wait or done with an empty value is wait or done, never a write. An explicit blocked reason in done stops planning as failed. Invalid plans consume steps and receive corrective feedback without the malformed action in the state summary. After two consecutive invalid plans retry in a fresh session without resetting counters. Five consecutive invalid plans stop planning and end the run as failed after assignments drain. Accepted plans reset the count; superseded plans do not count as errors. No new exploration while draining.",
+      "description": "Start one daemon-local bounded exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. Proposals start deferred. Under b-only B decides unclaimed proposals separately with a reason instead of waiting for human selection. Otherwise proposals require human selection. Workers cannot approve proposals. An unambiguous wrapped wait or done with an empty value is wait or done, never a write. An explicit blocked reason in done stops planning as failed. Invalid plans consume steps and receive corrective feedback without the malformed action in the state summary. After two consecutive invalid plans retry in a fresh session without resetting counters. Five consecutive invalid plans stop planning and end the run as failed after assignments drain. Accepted plans reset the count; superseded plans do not count as errors. No new exploration while draining.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9463,7 +9463,7 @@
     {
       "name": "graph.decide",
       "summary": "Set selected, deferred or rejected for future traversals.",
-      "description": "Set selected, deferred or rejected for future traversals. Human choice takes precedence over B. Returns edge, decision, reason and by. Unknown graph, invalid input or conflicting state: 400. Proposals require human selection; B cannot approve.",
+      "description": "Set selected, deferred or rejected for future traversals. Human choice takes precedence over B. Returns edge, decision, reason and by. Unknown graph, invalid input or conflicting state: 400. Only under b-only may B decide proposals not claimed by a human.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9684,7 +9684,7 @@
     {
       "name": "graph.visit",
       "summary": "Create a detached visit from the shared tip or a historical candidate.",
-      "description": "Returns visit, node, goal, path, base, via, after. Optional from_job requires a selected via path and a local verified or rejected verify job. Returns also from_job and shared (tip at creation); base is the immutable candidate. New visits start open. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. after: comma-separated required published visits. Proposal ancestors require human selection.",
+      "description": "Returns visit, node, goal, path, base, via, after. Optional from_job requires a selected via path and a local verified or rejected verify job. Returns also from_job and shared (tip at creation); base is the immutable candidate. New visits start open. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. after: comma-separated required published visits. All proposals in the path require selection by a human or, only under b-only, by B.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9766,7 +9766,7 @@
     {
       "name": "graph.edge",
       "summary": "Record a selected, deferred or rejected edge from a visit or edge to a node.",
-      "description": "Record a selected, deferred or rejected edge from a visit or edge to a node. With proposal true record a deferred B proposal requiring human selection. Returns edge and inputs. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start.",
+      "description": "Record a selected, deferred or rejected edge from a visit or edge to a node. With proposal true record a deferred B proposal requiring separate selection by a human or, only under b-only, by B. Returns edge and inputs. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9848,7 +9848,7 @@
     },
     {
       "name": "graph.work",
-      "summary": "Run an independent chat in the visit and wait.",
+      "summary": "Run an independent chat in the visit and wait. Explicit turn cancellation or a final standalone unquoted notice outside code matching (case-insensitive) 'Info: Operation cancelled by user' (also canceled, optional Info: and final period) fails the job (400); retain any answer without accepting partial results or questions. Legacy cancelled replies are inspection-only in reconciliation.",
       "description": "Run an independent chat in the visit and wait. Optional lock excludes other holders in this graph. Returns job, visit, status, answer, chat and candidate (empty). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. Subsequent tasks receive replies. HMZ_RESULT: JSON per research-result.schema.json adds an unverified report and up to four deferred proposals. Markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail. Deduplicate proposals by source visit and normalized target.",
       "paramStructure": "by-name",
       "params": [
@@ -9936,7 +9936,7 @@
     },
     {
       "name": "graph.verify",
-      "summary": "Snapshot nonignored work and verify in a fresh read-only chat.",
+      "summary": "Snapshot nonignored work and verify in a fresh read-only chat. Cancellation as in graph.work fails the job (400) even with a partial PASS; retain any answer without accepting results or questions. Legacy cancelled replies are inspection-only in reconciliation.",
       "description": "Snapshot nonignored work and verify in a fresh read-only chat. One standalone PASS <exact commit> with no conflicting PASS or FAIL verifies, otherwise rejected. A heading or emphasized FAIL also conflicts; formatted PASS never grants acceptance. Returns job, visit, status, answer, chat and candidate. Optional HMZ_MEASURE: JSON per graph-measurement.schema.json adds measurement (JSON string) to result and projected job, bound to candidate and fingerprint. Verdicts and markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail the job (400). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. After a reply only verify is admitted for this visit and reuses the exact candidate.",
       "paramStructure": "by-name",
       "params": [

@@ -147,10 +147,13 @@ NODE may be traversed.
 Workers may include one HMZ_RESULT: followed by a JSON object conforming to
 research-result.schema.json. Reports are unverified and attached to their
 job. Invalid reports fail the job. Up to four proposals per job become
-deferred edges, deduplicated by source visit and normalized target. Neither
-an exploration conductor nor a worker may approve proposals; use decide
-to select a path. Autonomous exploration edges are deferred. Traversing
-an edge chain containing proposals requires their human selection.
+deferred edges, deduplicated by source visit and normalized target.
+Autonomous exploration edges also start deferred. Workers cannot approve
+proposals. Under b-only, the exploration conductor decides proposals not
+claimed by a human with a separate selected, deferred or rejected decision
+and reason, rather than waiting for human approval. Human choices take
+precedence. Traversal requires selection of every proposal in the chain
+by a human or, only under b-only, by the conductor.
 
 archive stores a compressed Git binary diff against the visit base and
 removes only the detached visit worktree after a verified round trip.
@@ -174,6 +177,12 @@ or emphasized FAIL also prevents acceptance; formatted PASS never grants it.
 JSON after a marker may span lines or use a JSON fence. Consecutive JSON
 objects, multiple or conflicting records are
 not accepted. The original reply is retained.
+An explicit turn cancellation or a final standalone, unquoted notice
+`Info: Operation cancelled by user` (also canceled, optional Info: and
+final period, case insensitive) outside code fails work or verify (400).
+Keep the original answer if present. Never accept a partial verdict,
+report or question from such a turn. Reconciliation flags legacy cancelled
+replies for inspection only, without replay or history edits.
 Other replies reject it. Inspect status even on exit 0. publish advances the
 graph branch only to that verified commit, rejecting stale bases. A rejected
 visit can be worked on and verified again. Nothing is pushed.
@@ -197,13 +206,22 @@ retry of failed external actions. Worker and verifier jobs can end their
 turn with `HMZ_ASK: question` instead of an answer. This records a waiting
 job and frees its resources. feedback chooses the route for new questions:
 user waits for answer; b-first asks a fresh read-only conductor session,
-falling back to user on failure or abstention; b-only (default) never
-escalates. Only one nonempty `HMZ_ANSWER: ` record resolves a B question.
+falling back to user on failure or abstention. With b-only (default)
+there is no human decision route. Grant simple permission requests
+locally. For choices and open questions B must choose the best supported
+course using relevant recorded evidence. On abstention, invalid response,
+failure or a request for human input, record a local decision to choose
+autonomously and verify missing evidence without inventing it.
+These decisions do not authorize selection, publication or other graph
+writes. Only one nonempty `HMZ_ANSWER: ` is accepted from a decision chat.
 ABSTAIN with an explanation, including after HMZ_ANSWER:, is abstention.
-Blocked and escalated decisions retain the reply and reason in history.
-Use questions to inspect pending decisions, resolve to retry B, answer
+Fallback and escalated decisions retain the reply and reason in history.
+Use questions to inspect pending decisions, resolve to retry B (including
+legacy blocked b-only questions under the same autonomous rules), answer
 only for user questions. After a decision the next work or verify of
-that visit receives the answer. A verifier decision requires verify next
+that visit receives the answer. A resolved b-only question leaves the job
+and assignment ready for continuation, not waiting for human input.
+Resolution does not restart ended exploration. A verifier decision requires verify next
 on the same candidate, not a new snapshot. run can schedule that continuation.
 recover marks an orphaned running job failed only after its chat is known
 to have stopped; never retries it. show includes feedback and questions.

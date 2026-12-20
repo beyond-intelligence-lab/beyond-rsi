@@ -236,8 +236,10 @@ def _graph(state: Row) -> str:
     return "\n".join(lines)
 
 
-def proposals(state: Row) -> dict[str, Row]:
-    """Open human reviews survive delivery of the event that created them."""
+def proposals(state: Row, *, human_only: bool = True) -> dict[str, Row]:
+    """Keep deferred paths visible to A even when B owns their review."""
+    if human_only and state.get("policy") == "b-only":
+        return {}
     return {
         key: edge
         for key, edge in state["edges"].items()

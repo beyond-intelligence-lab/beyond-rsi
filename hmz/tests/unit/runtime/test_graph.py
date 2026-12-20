@@ -9,10 +9,99 @@ from unittest.mock import patch
 import pytest
 
 from hmz.runtime.graph import Event, admit, overview, project, verdict
+from hmz.runtime.graph_decisions import autonomous_reply, evidence, permission
 from hmz.runtime.graph_pool import Pool, profile
 from hmz.runtime.graph_reconciliation import reconciliation
 from hmz.runtime.graph_reply import decision, record
 from hmz.runtime.graph_research import measurement_fields, report_fields
+
+
+def test_permission_does_not_choose_between_alternatives() -> None:
+    assert permission("May I continue? (Y/N)")
+    assert permission("是否允许继续?")
+    assert not permission("May I choose FP32 or FP64?")
+    assert not permission("How can I verify this?")
+    assert not permission("Should I use A/B?")
+    assert not permission("可以用 A 还是 B?")
+    assert not permission("May I proceed? Compare the two possible paths first.")
+    assert not permission("Can I assume the missing input is zero?")
+    assert not permission("是否可以继续? 请先判断依赖是否满足。")
+    with pytest.raises(ValueError, match="deferred"):
+        autonomous_reply("HMZ_ANSWER: 需要人工确认")
+
+
+def test_legacy_autonomous_question_uses_original_verdict_and_closes_queue() -> None:
+    events: list[Event] = []
+
+    def add(kind: str, **data: str) -> None:
+        events.append({"seq": len(events) + 1, "kind": kind, "data": data})
+
+    commit = "a" * 40
+    add("init")
+    add("visit", visit="V2", node="baseline")
+    add("started", job="J5", visit="V2", role="verify", candidate=commit)
+    add(
+        "finished",
+        job="J5",
+        visit="V2",
+        status="rejected",
+        candidate=commit,
+        answer=f"Review\nPASS {commit}",
+    )
+    add("explore", run="R1", status="running")
+    add("visit", visit="V3", node="check", goal="Review evidence")
+    add("queued", id="T1", visit="V3")
+    add("started", job="J6", visit="V3", role="work", candidate="", assignment="T1")
+    add(
+        "question",
+        job="J6",
+        question="Q6",
+        visit="V3",
+        text="Why was J5 rejected?",
+        status="waiting",
+        policy="b-only",
+        route="B",
+    )
+    add("blocked", question="Q6", route="B", error="B abstained.")
+    add("settled", id="T1", status="waiting")
+    add("ended", status="failed")
+    state = project(events)
+    [row] = json.loads(evidence(events, state, state["questions"]["Q6"]))
+    assert row["verdicts"] == [f"PASS {commit}"]
+    assert row["pending_correction"] == "verify"
+    add("decision", question="Q6", by="B", reply="Verify independently.")
+    state = overview(events, project(events), live=False)
+    assert state["questions"]["Q6"]["route"] == "closed"
+    assert state["queue"]["T1"]["status"] == state["jobs"]["J6"]["status"] == "ready"
+    assert state["visits"]["V3"]["status"] == "ready"
+    assert state["jobs"]["J5"]["status"] == "rejected"
+    assert state["run"]["status"] == "failed"
+
+
+@pytest.mark.parametrize("prefix", ["PASS abc", "HMZ_ASK: continue?", "HMZ_RESULT: {}"])
+def test_cancellation_overrides_partial_records(prefix: str) -> None:
+    for notice in ("Info: Operation cancelled by user", "Operation canceled by user."):
+        with pytest.raises(ValueError, match="cancelled"):
+            record(f"{prefix}\n{notice}\n")
+    notice = "Info: Operation cancelled by user"
+    for example in (f"> {notice}", f"```text\n{notice}\n```", f"{notice}\nRecovered"):
+        assert verdict("abc", f"PASS abc\n\n{example}") == "verified"
+
+
+def test_legacy_cancelled_job_is_inspection_only() -> None:
+    row = {"job": "J9", "visit": "V4", "role": "work", "status": "worked"}
+    events: list[Event] = [
+        {
+            "kind": "finished",
+            "seq": 42,
+            "data": {**row, "answer": "Progress\nInfo: Operation cancelled by user"},
+        }
+    ]
+    state = {"jobs": {"J9": row}}
+    [item] = reconciliation(events, state)
+    assert item["change"] == "inspect"
+    assert "cancelled" in item["reason"]
+    assert row["status"] == "worked"
 
 
 def test_measurement_must_be_one_complete_record() -> None:

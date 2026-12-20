@@ -177,7 +177,7 @@ while a write plan awaits confirmation.
 In an interactive terminal, `/graph` shows B's step budget, pending reviews
 and the research tree. Each visit separates code provenance and recent jobs
 from outgoing paths. Failed assignments appear even if no job started.
-Pending path proposals from B and workers appear as review cards on
+With `user` or `b-first`, path proposals from B and workers appear as review cards on
 opening and when the console becomes idle. Their IDs stay beside the
 prompt until selected or rejected, even after a progress report.
 The prompt also tracks unanswered questions, graph and branch pauses,
@@ -188,7 +188,11 @@ Redirected output stays compact.
 `/research` shows self-reported metrics, evidence, hypotheses and compressed
 storage. A worker may return `HMZ_RESULT:` followed by JSON matching
 `prot/daemon/schemas/research-result.schema.json`. At most four proposals
-per job become deferred edges. Select them explicitly before traversal.
+per job become deferred edges. In `b-only` (default), the exploration
+conductor selects, defers or rejects proposals with a recorded reason,
+including its own proposals. It cannot override a human decision.
+Every proposal along a path must be selected before traversal. Other
+policies require human selection, even for paths previously selected by B.
 Use `hmz graph archive GRAPH VISIT` on an idle completed visit to verify
 and save a binary patch before releasing its worktree; `hmz graph restore
 GRAPH VISIT` restores Git file content, not staging or timestamps. Remove
@@ -259,14 +263,17 @@ conflicting verdicts. Quoted examples and inline or fenced code are not
 verdicts. A heading or emphasized `FAIL` vetoes acceptance; formatted
 `PASS` cannot grant it. Supply only one JSON object per marker.
 If a job reply fails parsing or validation, `hmz graph history` retains
-the original reply and the specific error together.
+the original reply and the specific error together. A stopped turn or a
+final standalone `Info: Operation cancelled by user` fails the job even
+after a partial `PASS`, report or question. `/reconcile` flags historical
+cancellations for inspection only. Check the worktree before resuming.
 
 On startup, `beyond` and `hmz graph console` check recorded replies for
 missed results without changing the graph. Use `/reconcile` to inspect
 them, then `/reconcile J4` (substitute the job ID) and confirm separately
 with `y`, or cancel with `n`. Each confirmation appends one correction;
-if the graph changed, preview again. Recovered proposals still need human
-selection. Only the latest verification on a live, unpublished visit can
+if the graph changed, preview again. Recovered proposals follow the same
+selection policy. Only the latest verification on a live, unpublished visit can
 be corrected for the same candidate. Stale or conflicting results are for
 inspection only. Recovery never runs an agent, publishes or restarts B.
 
@@ -302,11 +309,16 @@ Workers and verifiers can reply `HMZ_ASK: ...` to release resources and
 request a decision. For `HMZ_ASK:` and `HMZ_ANSWER:`, all remaining lines
 belong to the question or decision, including any qualifications.
 `hmz graph feedback "$graph" b-only --conductor "$agent"`
-keeps decisions with B (default); `b-first` escalates abstentions to the user,
-and `user` goes straight to the user. Use `hmz graph questions "$graph"`,
-`hmz graph resolve "$graph" Q1` to retry B or `hmz graph answer "$graph" Q1 "Use FP32"`
+keeps decisions autonomous (default). Simple permission requests are granted
+locally within existing permissions. For choices and open questions, B uses
+related results and verification evidence to decide. If it fails, abstains or
+defers to a human, the next job is instructed to choose independently and
+check missing evidence. Answering a worker question never selects an edge or publishes a commit.
+`b-first` escalates abstentions to the user, and `user` goes straight to the user.
+Use `hmz graph questions "$graph"`, `hmz graph resolve "$graph" Q1` to resolve
+an old blocked B question without restarting exploration, or `hmz graph answer "$graph" Q1 "Use FP32"`
 for a user question. `ABSTAIN` with an explanation is still an abstention,
-even after `HMZ_ANSWER:`. Blocked and escalated decisions retain the original
+even after `HMZ_ANSWER:`. Fallback and escalated decisions retain the original
 answer and error in graph history. Decisions are included in subsequent jobs on that visit.
 After a verifier asks, repeat `verify` to check the same frozen commit,
 even if the original worktree has changed.

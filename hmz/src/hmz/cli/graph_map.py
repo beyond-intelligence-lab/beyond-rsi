@@ -84,8 +84,6 @@ def _edge(key: str, edge: Row) -> Text:
     label = Text(f"{symbol} {key} -> {edge['target']} [{decision}]", style=color)
     if edge.get("proposal"):
         label.append(f"  from {edge.get('job', 'B')}", style="dim")
-        if decision == "deferred":
-            label.append("  needs approval", style="bold yellow")
     if edge.get("reason"):
         label.append("\n  " + _short(edge["reason"]), style="dim")
     return label

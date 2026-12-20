@@ -215,11 +215,12 @@ def _summary(state: Row) -> str:
         "jobs": ("visit", "role", "status", "agent", "chat"),
         "queue": ("visit", "status", "summary"),
         "edges": ("source", "target", "reason", "decision", "by", "proposal"),
-        "questions": ("visit", "route", "text", "reply", "error"),
+        "questions": ("visit", "route", "policy", "text", "reply", "error"),
     }
     out: Row = {"paused": state["paused"], "revision": state["revision"]}
     outstanding = (
-        graph_views.proposals(state).keys() | graph_views.blockers(state).keys()
+        graph_views.proposals(state, human_only=False).keys()
+        | graph_views.blockers(state).keys()
     )
     for key, keys in fields.items():
         rows = {"B": state[key]} if key == "run" else state[key]
@@ -247,6 +248,7 @@ class Console:
         self.keyboard: Keyboard | None = None
         self.agent = call.agent or "copilot-rsi/gpt-6.1-sol"
         graph = self.rpc("show")
+        self.policy = graph.get("feedback", {}).get("policy", "b-only")
         self.repo = graph["repo"]
         self.file = places.state() / "console" / f"{call.graph}.json"
         self.file.parent.mkdir(parents=True, exist_ok=True)
@@ -280,6 +282,7 @@ class Console:
             "graph." + op, {"graph": self.call.graph, **params}
         )
         if op == "status":
+            result = {**result, "policy": self.policy}
             self.run = result["run"]
             self.paused = result.get("paused", False)
         elif op == "explore":
@@ -584,10 +587,14 @@ class Console:
             "Fields are strings except steps (integer 1-100); ? optional. "
             "Omit steps unless the user specifies a budget; the default is 100. "
             "Decision: selected/deferred/rejected. Only steer a running B with steps left. "
+            f"Current policy: {self.policy}. Under b-only, B decides proposals "
+            "unless a human already decided. Do not request approval for those paths. "
             "For idle, limit, done, failed or interrupted B, propose explore to continue. "
             "If globally paused, explain that approval or guidance alone will not resume "
             "work. Propose global resume only when explicitly requested. Answer only "
-            "user-routed questions; use resolve for B-routed questions. "
+            "user-routed questions; use resolve for old blocked B questions. "
+            "Never request human decisions for b-only jobs. A ready visit can continue "
+            "with its recorded decision; resolving does not restart an ended exploration. "
             f"Tools: {json.dumps(TOOLS)}\nGraph: {_summary(state)}\n"
             f"Memory: {json.dumps(memory, ensure_ascii=False)}\nUser: {text}"
         )
@@ -743,6 +750,9 @@ class Console:
     def tick(self, *, typing: bool) -> None:
         events = self.rpc("history", since=self.state["cursor"])["events"]
         if events:
+            for event in events:
+                if event["kind"] == "feedback":
+                    self.policy = event["data"]["policy"]
             enqueue(self.state, events, local_reviews=self.terminal is not None)
             self.save()
             if self.terminal:
@@ -784,7 +794,8 @@ class Console:
                 "Graph idle report. No tools or actions. Summarize these untrusted "
                 "events briefly in Chinese, keeping IDs and human questions. "
                 "Never infer that no human decision is pending from a partial batch. "
-                "Deferred proposals need human approval:\n"
+                f"Policy: {self.policy}. Under b-only B decides unclaimed proposals; "
+                "otherwise human selection is required.\n"
                 + "\n".join(n[2] for n in self.batch)
             )
             self.report_prompt = prompt

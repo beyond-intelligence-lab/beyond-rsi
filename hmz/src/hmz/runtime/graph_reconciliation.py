@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from hmz.runtime.graph import Event, Fields, verdict
-from hmz.runtime.graph_reply import parse_reply
+from hmz.runtime.graph_reply import check_completion, parse_reply
 from hmz.runtime.graph_research import measurement_fields, report_fields
 
 
@@ -13,6 +13,7 @@ def _changes(data: Fields, job: Fields, state: Event, latest: str) -> Fields:
     answer = data["answer"]
     if data["status"] == "failed":
         return {"change": "inspect", "reason": data["error"]}
+    check_completion(answer)
     if data.get("visit") != job["visit"] or data["status"] != job["status"]:
         raise ValueError("Original job and result disagree.")
     if job["role"] == "work":

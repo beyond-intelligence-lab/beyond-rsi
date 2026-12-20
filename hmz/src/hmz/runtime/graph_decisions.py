@@ -1,0 +1,87 @@
+"""Autonomous decisions for graph jobs, separate from graph write permissions."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import TYPE_CHECKING
+
+from hmz.runtime.graph_reconciliation import reconciliation
+from hmz.runtime.graph_reply import decision, parse_reply
+
+if TYPE_CHECKING:
+    from hmz.runtime.graph import Event, Fields
+
+CONTINUE = (
+    "Permission granted to continue within the existing task and graph permissions. "
+    "Choose the best supported option yourself. Verify missing evidence independently; "
+    "do not invent facts or wait for human approval."
+)
+
+_PERMISSION = re.compile(
+    r"(?:(?:(?:may|can|could|shall|should)\s+(?:i|we)\s+|permission to )?"
+    r"(?:proceed|continue|resume)|(?:是否)?(?:可以|允许)?继续吗?)"
+    r"[?\uff1f.!]?\s*(?:\((?:y/n|yes/no)\))?",
+    re.IGNORECASE,
+)
+_DEFER = re.compile(
+    r"\b(?:ask|consult|wait for|defer to|escalate to|request)\s+(?:the |a )?(?:human|user)\b|"
+    r"\b(?:human|user)\s+(?:input|approval|decision|clarification|confirmation|must|should)\b|"
+    r"\b(?:please|can you|could you)\s+(?:choose|confirm|decide|approve|clarify)\b|"
+    r"(?:请|询问|需要|等待|交给)(?:用户|人类|人工)|请(?:您|你)?(?:选择|确认|决定)",
+    re.IGNORECASE,
+)
+
+
+def permission(text: str) -> bool:
+    """Only bypass the decision chat for permission, never for alternatives."""
+    return _PERMISSION.fullmatch(text.strip()) is not None
+
+
+def autonomous_reply(answer: str) -> str:
+    """Reject a proposed human handoff even inside a valid decision envelope."""
+    reply = decision(answer)
+    if _DEFER.search(reply):
+        raise ValueError("B deferred an autonomous decision to a human.")
+    return reply
+
+
+def evidence(events: list[Event], state: Event, question: Fields) -> str:
+    """Summarize referenced jobs without copying a full transcript into the prompt."""
+    visit = state["visits"][question["visit"]]
+    refs = set(re.findall(r"[JV][1-9][0-9]*", question["text"] + " " + visit["goal"]))
+    refs.add(question["visit"])
+    if visit.get("from_job"):
+        refs.add(visit["from_job"])
+    jobs: dict[str, Fields] = state["jobs"]
+    direct = [jid for jid in jobs if jid in refs]
+    nearby = [
+        jid for jid, job in jobs.items() if job["visit"] in refs and jid not in refs
+    ]
+    selected = (nearby + direct)[-8:]
+    related = [event for event in events if event["data"].get("job") in selected]
+    hints = {item["job"]: item["change"] for item in reconciliation(related, state)}
+    rows: list[Event] = []
+    for event in related:
+        data = event["data"]
+        if event["kind"] not in {"finished", "failed"}:
+            continue
+        jid = data["job"]
+        job = jobs[jid]
+        try:
+            verdicts = parse_reply(data.get("answer", "")).verdicts
+        except (ValueError, RecursionError):
+            verdicts = []
+        rows.append(
+            {
+                "job": jid,
+                "visit": job["visit"],
+                "status": job["status"],
+                "candidate": job["candidate"],
+                "event": event["seq"],
+                "verdicts": [line[:100] for line in verdicts[:3]],
+                "excerpt": (data.get("error") or data.get("answer", ""))[:500],
+                "pending_correction": hints.get(jid),
+            }
+        )
+    return json.dumps(rows, ensure_ascii=False)

@@ -54,6 +54,11 @@ def test_graph(
     if said.startswith("Graph decision"):
         if "Which precision?\\nFor the baseline only." in said:
             return "Reviewed.\\nHMZ_ANSWER: FP32\\nOnly for the baseline."
+        if ("Should I use A or B" in said and '"job": "J2"' in said
+                and '"status": "rejected"' in said):
+            return "HMZ_ANSWER: Choose B."
+        if "defer please" in said:
+            return "HMZ_ANSWER: Ask the human to decide."
         if "malformed" in said:
             return "HMZ_ANSWER: yes\\nHMZ_ANSWER: no"
         return "HMZ_ANSWER: ABSTAIN\\nI need approval."
@@ -66,6 +71,39 @@ def test_graph(
         return json.dumps({"text":"confirm","actions":[{"op":"pause","params":{}}]})
     if said.startswith("Graph exploration"):
         view = json.loads(said.split("State:\\n")[1])
+        if view["run"]["message"] == "choose path":
+            if not view["run"]["steps"]:
+                return '{"op":"wait"}'
+            if not view["run"]["last"].get("error"):
+                return '{"op":"done"}'
+            if "Use decide" not in said:
+                return '{"op":"done"}'
+            return json.dumps(dict(op="decide",params=dict(
+                edge=view["undecided"][0],decision="selected",reason="measure traffic")))
+        if view["run"]["message"] == "fan out":
+            edges = view["edges"]
+            path = next((k for k,e in edges.items() if e["target"]=="timing"), None)
+            if not path:
+                return json.dumps(dict(op="edge",params=dict(
+                    source="V5",target="timing",decision="selected",reason="variance")))
+            if edges[path]["decision"] != "selected":
+                return json.dumps(dict(op="decide",params=dict(
+                    edge=path,decision="selected",reason="collect trials")))
+            if "timing" not in view["nodes"]:
+                return json.dumps(dict(op="visit",params=dict(
+                    via=path,node="timing",goal="measure")))
+            return '{"op":"done"}'
+        if view["run"]["message"] == "autonomous continuation":
+            queue = list(view["queue"].values())
+            if not queue:
+                return '{"op":"work","params":{"visit":"V5","task":"ask:unknown"}}'
+            if view["visits"]["V5"]["status"] == "waiting":
+                return '{"op":"done","params":{"blocked":"pending decision"}}'
+            if len(queue) == 1 and queue[0]["status"] == "ready":
+                return '{"op":"work","params":{"visit":"V5","task":"continue"}}'
+            if queue[-1]["status"] == "worked":
+                return '{"op":"done"}'
+            return '{"op":"wait"}'
         if view["run"]["message"] == "explicit blocker":
             return '{"op":"action","params":{"done":"Blocked: cannot continue"}}'
         if view["run"]["message"] == "drain on failure":
@@ -183,14 +221,26 @@ def test_graph(
     assert solved["reply"] == "FP32\nOnly for the baseline."
     continuation = run("work", "V3", AGENT, "continue")["answer"]
     assert json.dumps(solved["reply"]) in continuation
-    blocked = run("work", "V4", AGENT, "ask:malformed")
-    assert blocked["route"] == "B"
+    granted = run("work", "V4", AGENT, "ask:May I proceed?")
+    assert granted["route"] == "closed"
+    assert granted["by"] == "policy"
+    assert "decision_chat" not in run("history")["events"][-1]["data"]
+    choice = run("work", "V4", AGENT, "ask:Should I use A or B given J2?")
+    assert choice["reply"] == "Choose B."
+    for question in ("defer please", "unknown"):
+        resolved = run("work", "V4", AGENT, f"ask:{question}")
+        assert resolved["route"] == "closed"
+        assert resolved["by"] == "policy"
+        assert "Choose the best" in resolved["reply"]
+    fallback = run("work", "V4", AGENT, "ask:malformed")
+    assert fallback["route"] == "closed"
     failure = run("history")["events"][-1]["data"]
     assert failure["answer"] == "HMZ_ANSWER: yes\nHMZ_ANSWER: no"
     assert "Expected one" in failure["error"]
-    assert "answer" not in run("questions")["questions"][blocked["question"]]
-    run("answer", blocked["question"], "override", refused=True)
-    run("work", "V4", AGENT, "continue", refused=True)
+    assert fallback["question"] not in run("questions")["questions"]
+    run("answer", fallback["question"], "override", refused=True)
+    run("resolve", fallback["question"], refused=True)
+    assert "Choose the best" in run("work", "V4", AGENT, "continue")["answer"]
     run("feedback", "b-first")
     q = run("work", "V3", AGENT, "ask:unknown")
     assert q["route"] == "user"
@@ -202,7 +252,7 @@ def test_graph(
     run("feedback", "user")
     human = run("work", "V3", AGENT, "ask:precision")
     assert human["route"] == "user"
-    assert run("questions")["questions"][blocked["question"]]["route"] == "B"
+    assert run("questions")["questions"][human["question"]]["route"] == "user"
     run("answer", human["question"], "FP32")
     pending = run("verify", "V3", AGENT, "ask:accept baseline?")
     run("answer", pending["question"], "Check docs")
@@ -242,7 +292,7 @@ def test_graph(
     final = until("status", "done")
     assert final["nodes"]["next"] == ["V5"]
     assert [t["status"] for t in final["queue"].values()] == ["worked"]
-    assert final["visits"]["V4"]["status"] == "waiting"
+    assert final["visits"]["V4"]["status"] == "worked"
     run("explore", AGENT, "explicit blocker", "--steps", "100")
     stopped = until("status", "failed")["run"]
     assert stopped["steps"] == 1
@@ -255,6 +305,15 @@ def test_graph(
     assert "5 consecutive invalid plans" in failed["run"]["error"]
     assert failed["queue"] == {}
     assert failed["jobs"] == final["jobs"]
+
+    run("feedback", "b-only")
+    run("explore", AGENT, "autonomous continuation", "--steps", "20")
+    continued = until("status", "done")
+    first, second = continued["queue"].values()
+    assert first["status"] == "ready"
+    assert second["status"] == "worked"
+    assert "Choose the best" in second["summary"]
+    run("feedback", "user")
 
     run("pause", "--visit", "V5")
     run("explore", AGENT, "drain on failure", "--steps", "100")
@@ -289,7 +348,7 @@ def test_graph(
     assert "5 consecutive invalid plans" in views
     assert "E1 -> other [deferred]" in views
     assert "E2 -> other [selected]" in views
-    assert f"B | {blocked['question']} V4" in views
+    assert f"B | {fallback['question']} V4" not in views
     assert "J2 verify [rejected]" in views
     assert resumed["candidate"] in views
     assert "Error: Expected /graph" in views
@@ -315,6 +374,32 @@ def test_graph(
     branch = run("edge", proposal, "child", "extend", "selected")["edge"]
     run("visit", "child", "trial", "--via", branch, refused=True)
     assert proposal in console("/pending\n/quit\n")
+    run("feedback", "b-only")
+    assert proposal not in console("/pending\n/quit\n")
+    run("explore", AGENT, "choose path", "--steps", "6")
+    chosen = until("status", "done")["edges"][proposal]
+    assert chosen["by"] == "B"
+    assert chosen["decision"] == "selected"
+    assert chosen["reason"] == "measure traffic"
+    run("visit", "child", "trial", "--via", branch)
+    run("feedback", "b-first")
+    run("visit", "child", "trial", "--via", branch, refused=True)
+    run("explore", AGENT, "fan out", "--steps", "8")
+    denied = until("status", "failed")
+    assert "human selection" in denied["run"]["error"]
+    timing = next(k for k, e in denied["edges"].items() if e["target"] == "timing")
+    assert denied["edges"][timing]["decision"] == "deferred"
+    run("feedback", "b-only")
+    run("explore", AGENT, "fan out", "--steps", "6")
+    advanced = until("status", "done")
+    assert advanced["nodes"]["timing"]
+    assert advanced["edges"][timing]["by"] == "B"
+    run("decide", timing, "rejected", "too costly")
+    run("explore", AGENT, "fan out", "--steps", "6")
+    overridden = until("status", "failed")
+    assert "Human decision takes precedence" in overridden["run"]["error"]
+    assert overridden["edges"][timing]["decision"] == "rejected"
+    run("feedback", "user")
     run("decide", proposal, "selected", "worth testing")
     run("visit", "fusion", "trial", "--via", proposal)
     folder = Path(final["visits"]["V5"]["path"])

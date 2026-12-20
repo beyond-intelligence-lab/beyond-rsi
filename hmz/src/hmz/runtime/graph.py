@@ -34,6 +34,8 @@ def project(events: list[Event]) -> Event:
             if kind == "decision":
                 question["route"] = "closed"
                 question.pop("error", None)
+                if question["policy"] == "b-only":
+                    jobs[question["job"]]["status"] = "ready"
         elif kind == "configure":
             profile = data
         elif kind == "visit":
@@ -146,6 +148,10 @@ def overview(events: list[Event], state: Event, *, live: bool) -> Event:
             run.pop("target", None)
             run.pop("reason", None)
             run.update(d)
+    for item in queue.values():
+        job = state["jobs"].get(item.get("job"), {})
+        if item["status"] == "waiting" and job.get("status") == "ready":
+            item["status"] = "ready"
     if run.get("status") in {"running", "draining"} and not live:
         run["status"] = "interrupted"
         for item in queue.values():

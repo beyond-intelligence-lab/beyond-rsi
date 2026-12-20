@@ -17,6 +17,7 @@ _MARKER = re.compile(r"^HMZ_(ASK|ANSWER|RESULT|MEASURE):[ \t]*")
 _VERDICT = re.compile(r"^(?:PASS|FAIL)\b")
 _FORMATTED_FAIL = re.compile(r"^(?:#{1,6}\s+)?[*_]{0,3}FAIL(?:\b|_)")
 _ABSTAIN = re.compile(r"^ABSTAIN\b", re.IGNORECASE)
+_CANCELLED = re.compile(r"(?:Info:\s*)?Operation cancell?ed by user\.?", re.IGNORECASE)
 _FENCE = re.compile(r"(`{3,}|~{3,})(?:json)?[ \t]*", re.IGNORECASE)
 
 
@@ -64,10 +65,22 @@ def _lines(lines: list[str]) -> Iterator[tuple[int, str]]:
                 yield index, lines[index].strip()
 
 
+def check_completion(answer: str) -> None:
+    """Some providers return a cancellation notice as a successful text result."""
+    lines = answer.rstrip().splitlines()
+    if (
+        lines
+        and _CANCELLED.fullmatch(lines[-1].strip())
+        and any(index == len(lines) - 1 for index, _ in _lines(lines))
+    ):
+        raise ValueError("Agent turn cancelled; partial output is not a completed job.")
+
+
 def parse_reply(answer: str | Reply) -> Reply:
     """Read a reply once, including top-level lines styled as Setext headings."""
     if isinstance(answer, Reply):
         return answer
+    check_completion(answer)
     lines = answer.splitlines()
     verdicts: list[str] = []
     marker: tuple[int, str, str] | None = None
