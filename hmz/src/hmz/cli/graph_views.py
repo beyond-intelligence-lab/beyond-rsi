@@ -374,11 +374,23 @@ def _comparison(state: Row, left: str, right: str) -> str:
             return f"Not comparable: {key} lacks a current verified measurement."
         if not job.get("fingerprint"):
             return f"Not comparable: {key} environment unknown."
+        allocation = job.get("devices")
+        if allocation == "on-demand":
+            grants = {
+                command["devices"] for command in json.loads(job.get("commands", "[]"))
+            }
+            if len(grants) != 1:
+                return f"Not comparable: {key} has no unique device allocation."
+            allocation = grants.pop()
         records.append(
-            {**json.loads(job["measurement"]), "environment": job["fingerprint"]}
+            {
+                **json.loads(job["measurement"]),
+                "environment": job["fingerprint"],
+                "devices": allocation,
+            }
         )
     a, b = records
-    for field in ("environment", "protocol"):
+    for field in ("environment", "protocol", "devices"):
         if a[field] != b[field]:
             return f"Not comparable: {field} mismatch."
     common = sorted(a["metrics"].keys() & b["metrics"].keys())
@@ -429,6 +441,7 @@ def _research(state: Row) -> str:
                 continue
             report = json.loads(j["report"])
             reported = True
+            lines.append(f"  {jid} experiment: {report.get('outcome', 'unknown')}")
             lines.append(f"  {jid} self-reported: {report['finding']}")
             lines.append(f"    Evidence: {report['evidence']}")
             lines.append(

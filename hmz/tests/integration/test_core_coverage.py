@@ -40,6 +40,7 @@ INTERNAL = {"runners.hello"}
 
 #: The methods no declared command calls, and why none does.
 UNTYPED = {
+    "graph.doctor": "the standalone `beyond doctor` checks the graph sandbox before a session",
     "flows.parse": (
         "reads one `-a` or `-e` as a run reads it, for a frontend's role forms and the SDK's "
         "`Hmz.read`; from a shell, `hmz exec` reads its own line and is refused in the same words"

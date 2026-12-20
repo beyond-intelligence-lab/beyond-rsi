@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from .families.files import Files
     from .families.flows import Flows
     from .families.flowverses import Flowverses
+    from .families.graphs import Graphs
     from .families.harnessdrivers import HarnessDrivers
     from .families.harnesses import Harnesses
     from .families.hosts import Hosts
@@ -141,6 +142,13 @@ class Client(Session):
         remotes, self._remotes = self._remotes, None
         if remotes is not None:
             remotes.close()
+
+    @functools.cached_property
+    def graphs(self) -> Graphs:
+        """Local research graphs and device leases (`graph.*`)."""
+        from .families.graphs import Graphs
+
+        return Graphs(self)
 
     @functools.cached_property
     def chats(self) -> Chats:

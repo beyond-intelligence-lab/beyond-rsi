@@ -8873,7 +8873,7 @@
     {
       "name": "graph.configure",
       "summary": "Pin the environment of a graph before its first job.",
-      "description": "Replace the profile. Absolute python and cuda roots; gpu index or UUID pinned to UUID; cuda requires gpu and disables TF32. Positive CPU count and RAM MiB default 1 and 512, GPU free MiB vram defaults 0. 400 invalid or unavailable configuration or jobs already exist. Each work and verify reserves these resources on this daemon, refuses busy or changed resources (400), and reads prompts/<role>.md, docs/memory.md (8192 UTF-8 bytes each) and up to 64 tool names from the visit base. Job history records the resolved task, base and fingerprint.",
+      "description": "Replace the profile. Absolute python and cuda roots; gpu is a comma-separated allowlist of distinct NVIDIA indices or UUIDs pinned to UUIDs; cuda requires gpu and disables TF32. Positive CPU count and RAM MiB default 1 and 512, GPU free MiB vram defaults 0. 400 invalid or unavailable configuration or jobs already exist. Each work and verify reserves CPU, RAM and requested devices on this daemon, refuses busy or changed resources (400), and reads prompts/<role>.md, docs/memory.md (8192 UTF-8 bytes each) and up to 64 tool names from the visit base. Job history records the resolved task, devices, base and fingerprint.",
       "paramStructure": "by-name",
       "params": [
         {"name":"graph","required":true,"schema":{"type":"string"}},
@@ -9253,7 +9253,7 @@
     },
     {
       "name": "graph.explore",
-      "summary": "Start one daemon-local bounded exploration per graph.",
+      "summary": "Start one daemon-local bounded exploration per graph. With configured GPUs, B must specify devices for every work and verify action; omission is an invalid plan with corrective feedback.",
       "description": "Start one daemon-local bounded exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. Proposals start deferred. Under b-only B decides unclaimed proposals separately with a reason instead of waiting for human selection. Otherwise proposals require human selection. Workers cannot approve proposals. An unambiguous wrapped wait or done with an empty value is wait or done, never a write. An explicit blocked reason in done stops planning as failed. Invalid plans consume steps and receive corrective feedback without the malformed action in the state summary. After two consecutive invalid plans retry in a fresh session without resetting counters. Five consecutive invalid plans stop planning and end the run as failed after assignments drain. Accepted plans reset the count; superseded plans do not count as errors. No new exploration while draining.",
       "paramStructure": "by-name",
       "params": [
@@ -9358,9 +9358,32 @@
       "x-hmz-writes":false
     },
     {
+      "name": "graph.device",
+      "summary": "Inspect or use a local job's devices.",
+      "description": "Private job token from HMZ_DEVICE_TOKEN, never stored in graph history. status returns graph, job, devices and gpu_allowlist. acquire requires an explicit shared/exclusive devices request; wait in FIFO conflict order for on-demand, otherwise reuse a covered job lease without upgrading. Returns resolved context. One active command per connection; release on that connection with exit_code (omit if interrupted), or on disconnect or job end. Release returns the job context. Record resolved devices and exit_code or interrupted in commands (JSON string array of records) on job settlement. Invalid or expired context, unsupported request or conflicting state: 400.",
+      "paramStructure": "by-name",
+      "params": [
+        {"name":"token","required":true,"schema":{"type":"string","minLength":1}},
+        {"name":"op","required":true,"schema":{"type":"string","enum":["status","acquire","release"]}},
+        {"name":"devices","schema":{"$ref":"#/components/schemas/GraphDevices"}},
+        {"name":"exit_code","schema":{"type":"integer"}}
+      ],
+      "result":{"name":"context","schema":{"type":"object","required":["graph","job","devices","gpu_allowlist"],"additionalProperties":{"type":"string"}}},
+      "errors":[
+        {"$ref":"#/components/errors/InvalidRequest"},
+        {"$ref":"#/components/errors/InvalidParams"},
+        {"$ref":"#/components/errors/InternalError"},
+        {"$ref":"#/components/errors/Cancelled"},
+        {"$ref":"#/components/errors/TooLarge"},
+        {"$ref":"#/components/errors/Refused"}
+      ],
+      "x-hmz-reach":{"scope":"never"},
+      "x-hmz-writes":true
+    },
+    {
       "name": "graph.status",
-      "summary": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue.",
-      "description": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. While outstanding assignments drain after planning stops, run.status is draining with target (done, limit or failed), reason and any error. Pending decisions and resume remain available. Interrupted runs require inspection. Unknown graph, invalid input or conflicting state: 400. Includes unverified reports in jobs, proposals in edges, storage metadata in visits and patches (integer count, bytes and limit on disk).",
+      "summary": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. Jobs and assignments expose reported outcome, reason and checkpoint separately from status; absence means unknown. Jobs include commands when recorded. B repairs prerequisites before retrying blocked work.",
+      "description": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. New assignments and jobs include devices; running jobs hold their resolved devices. Blocked assignments include waiting_for with the reason and, for device conflicts, the holder or earlier request. While outstanding assignments drain after planning stops, run.status is draining with target (done, limit or failed), reason and any error. Pending decisions and resume remain available. Interrupted runs require inspection. Unknown graph, invalid input or conflicting state: 400. Includes unverified reports in jobs, proposals in edges, storage metadata in visits and patches (integer count, bytes and limit on disk).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9888,6 +9911,10 @@
           }
         },
         {
+          "name": "devices",
+          "schema": {"$ref": "#/components/schemas/GraphDevices"}
+        },
+        {
           "name": "conductor",
           "schema": {
             "type": "string"
@@ -9967,6 +9994,10 @@
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "name": "devices",
+          "schema": {"$ref": "#/components/schemas/GraphDevices"}
         },
         {
           "name": "conductor",
@@ -13303,6 +13334,12 @@
   ],
   "components": {
     "schemas": {
+      "GraphDevices": {
+        "type": "string",
+        "title": "Job devices, or on-demand for command leases with CUDA hidden between commands. A single shared:gpu:any or exclusive:gpu:any selects one eligible configured GPU by least holders then profile order.",
+        "default": "auto",
+        "description": "One job, including B assignments. auto reserves every configured GPU exclusively (legacy behavior); none hides CUDA without leases. Otherwise give comma-separated shared:KIND:ID or exclusive:KIND:ID entries. gpu uses configured NVIDIA indices or UUIDs; xpu uses logical local names. Both allow slash-separated subresources bound by the caller. remote uses a whole-machine alias across transports. Names and segments match [A-Za-z0-9][A-Za-z0-9._-]*. Only requested GPUs are CUDA-visible. Overlapping entries in one request are invalid (400). Acquire all atomically across graphs on this daemon. Equal and ancestor/descendant paths conflict unless both shared. Direct contention is refused (400); conflicting eligible queued requests wait in order, unrelated devices may proceed. Release on completion, failure or question. Advisory only; no remote connection or hardware isolation."
+      },
       "Workspace": {
         "type": "string",
         "description": "An absolute path of the daemon's machine, ~ expanded there."

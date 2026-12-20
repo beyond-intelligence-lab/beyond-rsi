@@ -10,7 +10,13 @@ import pytest
 
 from hmz.runtime.graph import Event, admit, overview, project, verdict
 from hmz.runtime.graph_decisions import autonomous_reply, evidence, permission
-from hmz.runtime.graph_pool import Pool, profile
+from hmz.runtime.graph_pool import (
+    CapacityError,
+    DeviceBusyError,
+    Pool,
+    devices,
+    profile,
+)
 from hmz.runtime.graph_reconciliation import reconciliation
 from hmz.runtime.graph_reply import decision, record
 from hmz.runtime.graph_research import measurement_fields, report_fields
@@ -187,6 +193,7 @@ def test_research_reports_are_bounded_and_deduplicated() -> None:
     }
     edges = {"E1": {"source": "V1", "target": "split"}}
     result = report_fields("HMZ_RESULT: " + json.dumps(report), job, edges)
+    assert "outcome" not in result
     wrapped = (
         "Progress\nHMZ_RESULT:\n```json\n"
         + json.dumps(report, indent=2)
@@ -201,6 +208,10 @@ def test_research_reports_are_bounded_and_deduplicated() -> None:
         (e["edge"], e["target"], e["decision"]) for e in json.loads(result["proposals"])
     ] == [("E2", "fusion", "deferred"), ("E3", "batch", "deferred")]
     for invalid in (
+        {"outcome": "blocked"},
+        {"outcome": "partial", "reason": "missing"},
+        {"outcome": None},
+        {"reason": "unknown"},
         {"proposals": [*proposals, proposals[0]]},
         {"evidence": "  "},
         {"metrics": {"ms": float("inf")}},
@@ -210,6 +221,238 @@ def test_research_reports_are_bounded_and_deduplicated() -> None:
             report_fields(
                 "HMZ_RESULT: " + json.dumps({**report, **invalid}), job, edges
             )
+
+
+def test_experiment_outcome_survives_queue_replay() -> None:
+    events: list[Event] = []
+
+    def add(kind: str, **data: str) -> None:
+        events.append({"seq": len(events) + 1, "kind": kind, "data": data})
+
+    add("init")
+    add("visit", visit="V1", node="experiment")
+    add("queued", id="T1", visit="V1")
+    job = {
+        "job": "J1",
+        "visit": "V1",
+        "role": "work",
+        "assignment": "T1",
+        "candidate": "",
+    }
+    add("started", **job)
+    report: Event = {
+        "finding": "no data",
+        "evidence": "log",
+        "metrics": {},
+        "proposals": [],
+        "outcome": "blocked",
+        "reason": "missing input",
+        "checkpoint": "build",
+    }
+    fields = report_fields("HMZ_RESULT: " + json.dumps(report), job, {})
+    add("finished", job="J1", status="worked", **fields)
+    add("settled", id="T1", status="worked")
+    state = overview(events, project(events), live=True)
+    assert state["jobs"]["J1"]["status"] == "worked"
+    assert state["queue"]["T1"]["outcome"] == "blocked"
+    assert state["queue"]["T1"]["checkpoint"] == "build"
+
+
+def test_device_queue_blocks_barging_without_serializing_unrelated_devices() -> None:
+    pool = Pool()
+    shared = devices({}, "shared:remote:phone")
+    exclusive = devices({}, "exclusive:remote:phone")
+    pool.acquire("one", {}, shared, owner="graph1/J1")
+    pool.acquire("two", {}, shared, owner="graph2/J2")
+    pool.enqueue("graph3/T3", exclusive)
+    assert "graph1/J1" in pool.blocker("graph3/T3")
+    pool.release("one")
+    with pytest.raises(DeviceBusyError, match="graph2/J2"):
+        pool.acquire("bench", {}, exclusive, owner="graph3/T3")
+    pool.release("two")
+    with pytest.raises(DeviceBusyError, match="earlier graph3/T3"):
+        pool.acquire("new", {}, shared)
+    pool.acquire("independent", {}, devices({}, "exclusive:remote:phone2"))
+    pool.acquire("bench", {}, exclusive, owner="graph3/T3")
+    pool.release("bench")
+    pool.acquire("new", {}, shared)
+
+
+def test_device_queue_survives_reverse_retries_and_withdrawals() -> None:
+    pool = Pool()
+    requests = {
+        str(i): devices({}, ("shared" if i % 4 else "exclusive") + ":remote:lab")
+        for i in range(100)
+    }
+    for owner, claims in requests.items():
+        pool.enqueue(owner, claims)
+    for i in range(0, 100, 12):
+        pool.withdraw(str(i))
+        del requests[str(i)]
+    while requests:
+        batch: list[str] = []
+        for owner, claims in reversed(requests.items()):
+            try:
+                pool.acquire(owner, {}, claims, owner=owner)
+            except DeviceBusyError:
+                continue
+            batch.append(owner)
+        assert batch
+        assert set(batch) == set(list(requests)[: len(batch)])
+        if len(batch) > 1:
+            assert all(requests[key]["remote:lab"] == "shared" for key in batch)
+        for owner in batch:
+            pool.release(owner)
+            del requests[owner]
+
+
+def test_device_writer_keeps_position_during_capacity_pressure() -> None:
+    pool = Pool()
+    spec = profile({"cpu": "1", "ram": "1"})
+    claims = devices(spec, "exclusive:remote:lab")
+    with patch("os.process_cpu_count", return_value=1):
+        pool.acquire("cpu", spec)
+        pool.enqueue("head", claims)
+        with pytest.raises(CapacityError):
+            pool.acquire("first", spec, claims, owner="head")
+        pool.release("cpu")
+        with pytest.raises(DeviceBusyError, match="earlier head"):
+            pool.acquire("later", spec, devices(spec, "shared:remote:lab"))
+        pool.acquire("first", spec, claims, owner="head")
+        pool.release("first")
+        with pytest.raises(ValueError, match="exceeds host"):
+            pool.acquire("impossible", profile({"cpu": "2"}), claims)
+        pool.acquire("later", spec, claims)
+
+
+def test_command_can_finish_when_parent_occupies_last_cpu() -> None:
+    pool = Pool()
+    spec = profile({"cpu": "1", "ram": "1"})
+    claims = devices(spec, "exclusive:remote:phone")
+    with patch("os.process_cpu_count", return_value=1):
+        pool.acquire("parent", spec, devices(spec, "on-demand"))
+        pool.enqueue("next", claims, spec)
+        pool.acquire("child", spec, claims, owner="child", command=True)
+        pool.release("child")
+        pool.release("parent")
+        with pytest.raises(DeviceBusyError, match="earlier next"):
+            pool.acquire("late", spec, claims, owner="late", command=True)
+        pool.acquire("next", spec, claims, owner="next")
+
+
+def test_device_groups_are_atomic_and_subresources_are_hierarchical() -> None:
+    pool = Pool()
+    pool.acquire("core", {}, devices({}, "exclusive:xpu:npu/core/1"))
+    pool.acquire("other", {}, devices({}, "exclusive:xpu:npu/core/10"))
+    with pytest.raises(DeviceBusyError):
+        pool.acquire("both", {}, devices({}, "exclusive:remote:lab,shared:xpu:npu"))
+    pool.acquire("lab", {}, devices({}, "exclusive:remote:lab"))
+    with pytest.raises(DeviceBusyError):
+        pool.acquire("part", {}, devices({}, "shared:xpu:npu/core/1/lane"))
+    for bad in (
+        "shared:remote:lab/0",
+        "shared:xpu:.",
+        "read:gpu:0",
+        "shared:xpu:0,exclusive:xpu:0/a",
+    ):
+        with pytest.raises(ValueError, match=r"Expected|Overlapping"):
+            devices({}, bad)
+
+
+def test_any_gpu_spreads_jobs_and_wakes_on_first_release(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    output = "0, GPU-a, 1024, 535\n1, GPU-b, 1024, 535\n2, GPU-c, 1024, 535"
+    pool = Pool()
+    with patch(
+        "subprocess.run", return_value=subprocess.CompletedProcess([], 0, output)
+    ):
+        spec = profile({"gpu": "0,1", "ram": "1"})
+        readers = devices(spec, "shared:gpu:any")
+        assert pool.acquire("a", spec, readers) == {"gpu:GPU-a": "shared"}
+        assert pool.acquire("b", spec, readers) == {"gpu:GPU-b": "shared"}
+        writer = devices(spec, "exclusive:gpu:any")
+        pool.enqueue("next", writer, spec)
+        assert pool.blocker("next")
+        with pytest.raises(DeviceBusyError):
+            pool.acquire("c", spec, writer, owner="next")
+        pool.release("b")
+        assert not pool.blocker("next")
+        assert pool.acquire("c", spec, writer, owner="next") == {
+            "gpu:GPU-b": "exclusive"
+        }
+        with pytest.raises(ValueError, match="outside"):
+            devices({}, "shared:gpu:any")
+
+
+def test_fixed_grant_limits_commands_and_balances_eligible_gpus() -> None:
+    spec = {"gpu": "GPU-red,GPU-green,GPU-blue"}
+    grant = devices(spec, "exclusive:gpu:GPU-blue,shared:gpu:GPU-green,shared:xpu:chip")
+    pool = Pool(grant=grant)
+    readers = devices(spec, "shared:gpu:any")
+    pool.enqueue("first", readers, spec, command=True)
+    assert pool.acquire("a", spec, readers, owner="first", command=True) == {
+        "gpu:GPU-green": "shared"
+    }
+    assert pool.acquire("b", spec, readers, command=True) == {"gpu:GPU-blue": "shared"}
+    pool.release("b")
+    assert pool.acquire(
+        "c", spec, devices(spec, "exclusive:gpu:any"), command=True
+    ) == {"gpu:GPU-blue": "exclusive"}
+    pool.acquire("part", spec, devices(spec, "shared:xpu:chip/group/7"), command=True)
+    for request in (
+        "exclusive:xpu:chip/group/7",
+        "shared:gpu:GPU-red",
+        "shared:xpu:chip2",
+    ):
+        with pytest.raises(ValueError, match="outside job lease"):
+            pool.acquire("denied", spec, devices(spec, request), command=True)
+
+
+def test_any_gpu_waits_for_memory_when_other_gpu_is_reserved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    inventory = subprocess.CompletedProcess(
+        [], 0, "0, GPU-a, 1024, 535\n1, GPU-b, 1024, 535"
+    )
+    pool = Pool()
+    with patch("subprocess.run", return_value=inventory):
+        spec = profile({"gpu": "0,1", "vram": "512", "ram": "1"})
+        pool.enqueue("first", devices(spec, "exclusive:gpu:GPU-a"), spec)
+        claims = devices(spec, "exclusive:gpu:any")
+        pool.enqueue("next", claims, spec)
+        inventory.stdout = "0, GPU-a, 1024, 535\n1, GPU-b, 128, 535"
+        assert not pool.blocker("next")
+        with pytest.raises(CapacityError, match="GPU memory"):
+            pool.acquire("job", spec, claims, owner="next")
+
+
+def test_multigpu_visibility_and_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    output = "0, GPU-x, 1024, 535\n1, GPU-y, 1024, 535\n2, GPU-z, 1024, 535"
+    pool = Pool()
+    with patch(
+        "subprocess.run", return_value=subprocess.CompletedProcess([], 0, output)
+    ):
+        spec = profile({"gpu": "0,1", "ram": "1"})
+        with pytest.raises(ValueError, match="outside"):
+            devices(spec, "shared:gpu:2")
+        with pytest.raises(ValueError, match="Overlapping"):
+            devices(spec, "shared:gpu:0,shared:gpu:GPU-x")
+        pool.acquire("gpu0", spec, devices(spec, "shared:gpu:0"))
+        with pytest.raises(DeviceBusyError):
+            pool.acquire("bench", spec, devices(spec, "exclusive:gpu:GPU-x"))
+        pool.release("gpu0")
+        pool.acquire("core", spec, devices(spec, "exclusive:gpu:1/core/2"))
+        assert (pool.overrides("core") or {})["CUDA_VISIBLE_DEVICES"] == "GPU-y"
+        with pytest.raises(DeviceBusyError):
+            pool.acquire("legacy", spec)
+        pool.release("core")
+    with patch("subprocess.run", side_effect=AssertionError("CPU-only job probed GPU")):
+        pool.acquire("build", spec, devices(spec, "none"))
+        assert (pool.overrides("build") or {})["CUDA_VISIBLE_DEVICES"] == ""
 
 
 def test_exclusive_gpu_and_drift(

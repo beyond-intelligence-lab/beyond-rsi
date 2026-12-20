@@ -45,9 +45,9 @@ hmz-graph - manage research visits and verified results
 
 *hmz graph edge* _GRAPH_ _SOURCE_ _TARGET_ _REASON_ _DECISION_
 
-*hmz graph work* _GRAPH_ _VISIT_ _AGENT_ _TASK_ [*--lock* _RESOURCE_]
+*hmz graph work* _GRAPH_ _VISIT_ _AGENT_ _TASK_ [*--lock* _RESOURCE_] [*--devices* _REQUEST_]
 
-*hmz graph verify* _GRAPH_ _VISIT_ _AGENT_ _TASK_
+*hmz graph verify* _GRAPH_ _VISIT_ _AGENT_ _TASK_ [*--devices* _REQUEST_]
 
 *hmz graph publish* _GRAPH_ _VISIT_
 
@@ -128,15 +128,38 @@ The graph owns branch hmz/GRAPH. Do not check out that branch.
 configure replaces the profile before the first job only. Returns profile
 (string fields including fingerprint). show includes profile, empty when
 not configured. Each work or verify on a configured graph reserves CPU
-and RAM capacity and, if requested, an exclusive GPU UUID across configured
-jobs on this daemon. Insufficient resources, changed tools or hardware,
+and RAM capacity and by default all configured GPU UUIDs exclusively on
+this daemon. Both work and verify, including B assignments, accept devices.
+Insufficient resources, changed tools or hardware,
 and conflicting leases are refused before starting a chat. These are
 admission limits, not OS isolation. Profiles without a GPU hide CUDA devices.
 The baseline commit of each visit supplies optional UTF-8 files
 prompts/work.md or prompts/verify.md and docs/memory.md (8192 bytes each),
 and up to 64 tracked tool names under tools/. Changes become available on
 new visits after publication. Job history includes the resolved prompt,
-profile fingerprint and baseline. Unconfigured graphs retain legacy behavior.
+profile fingerprint, resolved devices and baseline. Unconfigured graphs
+retain legacy behavior for auto.
+
+Device leases are advisory, across graphs on one daemon, held for one job
+and released on completion, failure or a question. Acquire the entire list
+atomically. Shared leases coexist; an exclusive lease conflicts with all
+overlapping leases. Parent and descendant paths overlap. Direct calls
+refuse contention; queued assignments wait in order among conflicting
+eligible requests, without blocking unrelated devices. Status includes
+devices on new jobs and assignments and waiting_for on blocked assignments,
+identifying the holder or earlier request for device contention.
+On a graph with configured GPUs, B must supply devices explicitly for
+each exploration work or verify action. Omission is an invalid plan and
+receives corrective feedback. Direct commands still default to auto.
+
+*on-demand* reserves CPU and RAM but hides CUDA until *hmz device run*
+acquires a command lease. *shared:gpu:any* and *exclusive:gpu:any* as a
+single request choose one eligible configured GPU, preferring fewer
+holders then profile order. Jobs record the resolved UUID. Explicit
+device jobs and configured jobs receive HMZ_DEVICE_CONTEXT (JSON graph,
+job, devices, gpu_allowlist) and a private HMZ_DEVICE_TOKEN for the local
+daemon. Command results are retained on settlement as commands (JSON array
+of resolved devices and exit status or interrupted). See *hmz-device*(1).
 
 visit creates a detached worktree from the graph tip by default, returning its path
 and a V-number. Repeating NODE creates a new visit. edge records a path
@@ -154,6 +177,11 @@ claimed by a human with a separate selected, deferred or rejected decision
 and reason, rather than waiting for human approval. Human choices take
 precedence. Traversal requires selection of every proposal in the chain
 by a human or, only under b-only, by the conductor.
+
+Optional experiment outcome (success, negative, blocked or partial) is
+separate from job status. Blocked and partial require reason and checkpoint.
+Missing outcome means unknown. B should repair prerequisites before retrying,
+not repeat blocked requests unchanged.
 
 archive stores a compressed Git binary diff against the visit base and
 removes only the detached visit worktree after a verified round trip.
@@ -287,7 +315,19 @@ without undoing existing visits. Both wake a waiting conductor.
 	Requires --gpu. Sets CUDA_HOME, prepends bin and lib64 and disables TF32.
 
 *--gpu* _DEVICE_
-	Local NVIDIA index or UUID, pinned as CUDA_VISIBLE_DEVICES by UUID.
+	Comma-separated local NVIDIA indices or UUIDs, pinned by UUID.
+
+*--devices* _REQUEST_
+	auto (default), none (no leases, hide CUDA), on-demand (command
+	leases), shared:gpu:any, exclusive:gpu:any, or a comma-separated
+	list of shared:KIND:ID or exclusive:KIND:ID. KIND is gpu, xpu or remote.
+	ID and optional slash-separated local subresources use ASCII letters,
+	digits, dot, underscore and hyphen, starting with a letter or digit.
+	Use gpu for configured NVIDIA indices or UUIDs. Only requested GPU UUIDs
+	are CUDA-visible. xpu is a logical local device; subresources require
+	explicit binding by the job. remote is a whole-machine alias shared
+	across transports. Use consistent case-sensitive names. Overlapping
+	entries in one request are invalid. This does not open connections.
 
 *--vram* _MIB_
 	Minimum free MiB on the GPU (default 0). Requires --gpu.

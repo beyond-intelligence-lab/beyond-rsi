@@ -53,7 +53,9 @@ python -m hmz ...
 |  | `help` | Show the help of hmz or of one command. |
 |  | `update` | Update hmz to its newest release. |
 |  | `migrate` | Copy data from earlier Humanize releases and report migration status. |
-| Other commands | `env-drivers` | List, install and remove env drivers. |
+| Other commands | `device` | Use the current graph job's device allocation. |
+|  | `env-drivers` | List, install and remove env drivers. |
+|  | `graph` | Manage research visits and verified results. |
 |  | `harness-drivers` | List, install and remove harness drivers. |
 
 <!-- command list: end -->
@@ -1678,6 +1680,60 @@ Prints the new chat's id.
 | `--json` field | Type | What it holds |
 | --- | --- | --- |
 | `chat` | `string` | The new chat's id. |
+
+## hmz device
+
+use the current graph job's device allocation
+
+```text
+hmz device status
+hmz device run --devices REQUEST [ARGV...]
+```
+
+### hmz device status
+
+Inspect the job's device allocation.
+
+```text
+hmz device status
+```
+
+| Example | What it does |
+| --- | --- |
+| `hmz device status` | Show the job allocation. |
+
+the job context as JSON
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `graph` | `string` | Graph name. |
+| `job` | `string` | Job identifier. |
+| `devices` | `string` | Job allocation. |
+| `gpu_allowlist` | `string` | Configured GPU UUIDs. |
+
+### hmz device run
+
+Run a foreground command with device leases.
+
+```text
+hmz device run --devices REQUEST [ARGV...]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `--devices REQUEST` | Shared or exclusive devices. |
+| `ARGV` | Command and arguments after --. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz device run --devices shared:gpu:any -- ./accuracy` | Check accuracy on one configured GPU. |
+
+the foreground command's output
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `devices` | `string` | Resolved leases. |
+| `exit_code` | `integer` | Command exit status. |
 
 ## hmz env
 
@@ -3611,6 +3667,743 @@ Prints what was done, in one line.
 | Status | Meaning |
 | --- | --- |
 | `1` | The daemon refused it, or you did not answer yes. |
+
+## hmz graph
+
+manage research visits and verified results
+
+```text
+hmz graph console GRAPH [options]
+hmz graph observe GRAPH AGENT MESSAGE [options]
+hmz graph direct GRAPH AGENT MESSAGE [options]
+hmz graph run GRAPH AGENT MESSAGE --steps N [options]
+hmz graph archive GRAPH VISIT
+hmz graph restore GRAPH VISIT
+hmz graph explore GRAPH AGENT MESSAGE --steps N
+hmz graph steer GRAPH MESSAGE
+hmz graph status GRAPH
+hmz graph decide GRAPH EDGE DECISION REASON
+hmz graph feedback GRAPH POLICY [options]
+hmz graph answer GRAPH QUESTION REPLY
+hmz graph questions GRAPH
+hmz graph resolve GRAPH QUESTION
+hmz graph recover GRAPH JOB
+hmz graph configure GRAPH [options]
+hmz graph init GRAPH REPO
+hmz graph show GRAPH
+hmz graph history GRAPH
+hmz graph visit GRAPH NODE GOAL [options]
+hmz graph edge GRAPH SOURCE TARGET REASON DECISION
+hmz graph work GRAPH VISIT AGENT TASK [options]
+hmz graph verify GRAPH VISIT AGENT TASK [options]
+hmz graph publish GRAPH VISIT
+hmz graph pause GRAPH [options]
+hmz graph resume GRAPH [options]
+```
+
+### hmz graph console
+
+Talk to A and guide research.
+
+```text
+hmz graph console GRAPH [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `--agent AGENT` | Console agent. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph console demo` | Open the graph console. |
+
+Console replies, one text object per JSON line.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `text` | `string` | Console output. |
+
+### hmz graph observe
+
+Ask the graph observer.
+
+```text
+hmz graph observe GRAPH AGENT MESSAGE [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `AGENT` | Agent. |
+| `MESSAGE` | Message. |
+| `--chat CHAT` | Continue a chat. |
+| `--watch` | Observe changes until interrupted. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph observe demo claude/sonnet "Report progress"` | Summarize current progress. |
+
+The reply and chat ID as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `chat` | `string` | Chat ID. |
+| `answer` | `string` | Agent reply. |
+| `result` | `object` | Action result. |
+
+### hmz graph direct
+
+Instruct the graph conductor.
+
+```text
+hmz graph direct GRAPH AGENT MESSAGE [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `AGENT` | Agent. |
+| `MESSAGE` | Message. |
+| `--chat CHAT` | Continue a chat. |
+| `--allow OP` | Authorize one graph action. One of `visit`, `edge`, `work`, `verify`, `publish`, `pause`, `resume`. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph direct demo claude/sonnet "Report progress"` | Summarize current progress. |
+
+The reply and chat ID as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `chat` | `string` | Chat ID. |
+| `answer` | `string` | Agent reply. |
+| `result` | `object` | Action result. |
+
+### hmz graph run
+
+Instruct the graph conductor.
+
+```text
+hmz graph run GRAPH AGENT MESSAGE --steps N [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `AGENT` | Agent. |
+| `MESSAGE` | Message. |
+| `--chat CHAT` | Continue a chat. |
+| `--steps N` | Maximum conductor turns. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph run demo claude/sonnet "Report progress" --steps 3` | Summarize current progress. |
+
+The reply and chat ID as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `chat` | `string` | Chat ID. |
+| `answer` | `string` | Agent reply. |
+| `result` | `object` | Action result. |
+| `steps` | `integer` | Conductor turns. |
+
+### hmz graph archive
+
+Verify a patch and release the visit worktree.
+
+```text
+hmz graph archive GRAPH VISIT
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `VISIT` | Visit. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph archive demo V1` | Verify a patch and release the visit worktree. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `visit` | `string` | Visit. |
+| `digest` | `string` | Digest. |
+| `bytes` | `string` | Bytes. |
+| `storage` | `string` | Storage. |
+| `tree` | `string` | Tree. |
+
+### hmz graph restore
+
+Restore an archived visit worktree.
+
+```text
+hmz graph restore GRAPH VISIT
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `VISIT` | Visit. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph restore demo V1` | Restore an archived visit worktree. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `visit` | `string` | Visit. |
+| `digest` | `string` | Digest. |
+| `bytes` | `string` | Bytes. |
+| `storage` | `string` | Storage. |
+
+### hmz graph explore
+
+Start bounded exploration in the daemon.
+
+```text
+hmz graph explore GRAPH AGENT MESSAGE --steps N
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `AGENT` | Agent. |
+| `MESSAGE` | Message. |
+| `--steps N` | Maximum conductor turns. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph explore demo claude/sonnet "Explore alternatives" --steps 8` | Start bounded exploration in the daemon. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `run` | `string` | Run. |
+| `status` | `string` | Status. |
+
+### hmz graph steer
+
+Guide the active exploration.
+
+```text
+hmz graph steer GRAPH MESSAGE
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `MESSAGE` | Message. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph steer demo "Focus on memory traffic"` | Guide the active exploration. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `run` | `string` | Run. |
+| `message` | `string` | Message. |
+
+### hmz graph status
+
+Inspect exploration and pending work.
+
+```text
+hmz graph status GRAPH
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph status demo` | Inspect exploration and pending work. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `revision` | `integer` | Revision. |
+| `paused` | `boolean` | Paused. |
+| `run` | `object` | Run. |
+| `nodes` | `object` | Nodes. |
+| `visits` | `object` | Visits. |
+| `edges` | `object` | Edges. |
+| `jobs` | `object` | Jobs. |
+| `questions` | `object` | Questions. |
+| `queue` | `object` | Queue. |
+
+### hmz graph decide
+
+Choose a path for future visits.
+
+```text
+hmz graph decide GRAPH EDGE DECISION REASON
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `EDGE` | Edge. |
+| `DECISION` | Decision. One of `selected`, `deferred`, `rejected`. |
+| `REASON` | Reason. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph decide demo E1 selected "Prioritize latency"` | Choose a path for future visits. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `edge` | `string` | Edge. |
+| `decision` | `string` | Decision. |
+| `reason` | `string` | Reason. |
+| `by` | `string` | By. |
+
+### hmz graph feedback
+
+Set the decision route.
+
+```text
+hmz graph feedback GRAPH POLICY [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `POLICY` | Decision route. One of `user`, `b-first`, `b-only`. |
+| `--conductor CONDUCTOR` | Decision agent. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph feedback demo b-only` | Set the decision route. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `policy` | `string` | Policy. |
+| `conductor` | `string` | Conductor. |
+
+### hmz graph answer
+
+Answer a pending user decision.
+
+```text
+hmz graph answer GRAPH QUESTION REPLY
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `QUESTION` | Question. |
+| `REPLY` | Reply. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph answer demo Q1 "Use FP32"` | Answer a pending user decision. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `question` | `string` | Question. |
+| `reply` | `string` | Reply. |
+| `by` | `string` | By. |
+
+### hmz graph questions
+
+List unresolved decisions.
+
+```text
+hmz graph questions GRAPH
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph questions demo` | List unresolved decisions. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `questions` | `object` | Questions. |
+
+### hmz graph resolve
+
+Retry a conductor decision.
+
+```text
+hmz graph resolve GRAPH QUESTION
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `QUESTION` | Question. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph resolve demo Q1` | Retry a conductor decision. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `question` | `string` | Question. |
+| `route` | `string` | Route. |
+| `reply` | `string` | Reply. |
+| `by` | `string` | By. |
+
+### hmz graph recover
+
+Close a stopped orphan job.
+
+```text
+hmz graph recover GRAPH JOB
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `JOB` | Job. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph recover demo J1` | Close a stopped orphan job. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `job` | `string` | Job. |
+| `status` | `string` | Status. |
+| `error` | `string` | Error. |
+
+### hmz graph configure
+
+Pin job tools and reserve local resources.
+
+```text
+hmz graph configure GRAPH [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `--cuda CUDA` | CUDA root. |
+| `--gpu GPU` | Comma-separated GPU indices or UUIDs. |
+| `--vram VRAM` | Minimum free GPU MiB. |
+| `--cpu CPU` | CPU count. |
+| `--ram RAM` | RAM MiB. |
+| `--python PYTHON` | Python environment root. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph configure demo --gpu 0 --cuda /usr/local/cuda --ram 4096` | Pin job tools and reserve local resources. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `profile` | `object` | Profile. |
+
+### hmz graph init
+
+Create a graph branch in a local repository.
+
+```text
+hmz graph init GRAPH REPO
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `REPO` | Repo. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph init demo /work/research` | Create a graph branch in a local repository. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `repo` | `string` | Repo. |
+| `branch` | `string` | Branch. |
+| `base` | `string` | Base. |
+
+### hmz graph show
+
+Read the compact graph state.
+
+```text
+hmz graph show GRAPH
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph show demo` | Read the compact graph state. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `repo` | `string` | Repo. |
+| `branch` | `string` | Branch. |
+| `base` | `string` | Base. |
+| `revision` | `integer` | Revision. |
+| `visits` | `object` | Visits. |
+| `jobs` | `object` | Jobs. |
+| `edges` | `object` | Edges. |
+| `paused` | `boolean` | Paused. |
+| `profile` | `object` | Profile. |
+| `feedback` | `object` | Feedback. |
+| `questions` | `object` | Questions. |
+
+### hmz graph history
+
+Read the graph event log.
+
+```text
+hmz graph history GRAPH
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph history demo` | Read the graph event log. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `events` | `list` | Events. |
+
+### hmz graph visit
+
+Start a visit in a detached worktree.
+
+```text
+hmz graph visit GRAPH NODE GOAL [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `NODE` | Node. |
+| `GOAL` | Goal. |
+| `--via VIA` | Selected edge. |
+| `--after AFTER` | Required published visits. |
+| `--from-job JOB` | Inherit a verification candidate with --via. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph visit demo baseline "Measure latency"` | Start a visit in a detached worktree. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `visit` | `string` | Visit. |
+| `node` | `string` | Node. |
+| `goal` | `string` | Goal. |
+| `path` | `string` | Path. |
+| `base` | `string` | Base. |
+| `via` | `string` | Via. |
+| `after` | `string` | After. |
+| `from_job` | `string` | From_job. |
+| `shared` | `string` | Shared. |
+
+### hmz graph edge
+
+Record a path from a visit or another edge.
+
+```text
+hmz graph edge GRAPH SOURCE TARGET REASON DECISION
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `SOURCE` | Source. |
+| `TARGET` | Target. |
+| `REASON` | Reason. |
+| `DECISION` | Decision. One of `selected`, `deferred`, `rejected`. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph edge demo V1 cache "Avoid recomputation" selected` | Record a path from a visit or another edge. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `edge` | `string` | Edge. |
+| `source` | `string` | Source. |
+| `target` | `string` | Target. |
+| `reason` | `string` | Reason. |
+| `decision` | `string` | Decision. |
+
+### hmz graph work
+
+Run a fresh worker chat in a visit.
+
+```text
+hmz graph work GRAPH VISIT AGENT TASK [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `VISIT` | Visit. |
+| `AGENT` | Agent. |
+| `TASK` | Task. |
+| `--lock LOCK` | Exclusive resource. |
+| `--devices REQUEST` | Auto, none, on-demand, shared:gpu:any or named leases separated by commas. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph work demo V1 claude/sonnet "Write docs/latency.md"` | Run a fresh worker chat in a visit. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `job` | `string` | Job. |
+| `visit` | `string` | Visit. |
+| `chat` | `string` | Chat. |
+| `candidate` | `string` | Candidate. |
+| `answer` | `string` | Answer. |
+| `status` | `string` | Status. |
+| `outcome` | `string` | Outcome. |
+| `reason` | `string` | Reason. |
+| `checkpoint` | `string` | Checkpoint. |
+| `commands` | `string` | Commands. |
+
+### hmz graph verify
+
+Verify a snapshot in a fresh read-only chat.
+
+```text
+hmz graph verify GRAPH VISIT AGENT TASK [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `VISIT` | Visit. |
+| `AGENT` | Agent. |
+| `TASK` | Task. |
+| `--devices REQUEST` | Auto, none, on-demand, shared:gpu:any or named leases separated by commas. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph verify demo V1 claude/sonnet "Check docs/latency.md"` | Verify a snapshot in a fresh read-only chat. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `job` | `string` | Job. |
+| `visit` | `string` | Visit. |
+| `chat` | `string` | Chat. |
+| `candidate` | `string` | Candidate. |
+| `answer` | `string` | Answer. |
+| `status` | `string` | Status. |
+| `measurement` | `string` | Measurement. |
+| `commands` | `string` | Commands. |
+
+### hmz graph publish
+
+Advance the graph branch to the verified commit.
+
+```text
+hmz graph publish GRAPH VISIT
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `VISIT` | Visit. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph publish demo V1` | Advance the graph branch to the verified commit. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `visit` | `string` | Visit. |
+| `commit` | `string` | Commit. |
+
+### hmz graph pause
+
+Block new work without interrupting open turns.
+
+```text
+hmz graph pause GRAPH [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `--visit VISIT` | Scope to this branch. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph pause demo` | Block new work without interrupting open turns. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `paused` | `boolean` | Paused. |
+
+### hmz graph resume
+
+Allow new work again.
+
+```text
+hmz graph resume GRAPH [options]
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+| `--visit VISIT` | Scope to this branch. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph resume demo` | Allow new work again. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `paused` | `boolean` | Paused. |
 
 ## hmz harness-drivers
 

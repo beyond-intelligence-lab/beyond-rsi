@@ -30,7 +30,7 @@ See *hmz-migrate*(1).
 Where the first argument is a command, every later argument, *-h* and *--help*
 included, is handed to that command unchanged. Any other first argument is a
 usage error, but an old spelling (see *Old spellings*). _COMMAND_ is one of:
-*account*, *ai*, *aside*, *backup*, *chat*, *daemon*, *driver*, *env*, *epic*,
+*account*, *ai*, *aside*, *backup*, *chat*, *daemon*, *device*, *driver*, *env*, *epic*,
 *flow*, *flowverse*, *graph*, *help*, *host*, *migrate*, *notice*, *nous*, *remote*,
 *run*, *runtime*, *secret*, *settings*, *skill*, *update*, *web*, *workspace*.
 Each has its page *hmz-*_COMMAND_(1).
@@ -54,7 +54,7 @@ Each has its page *hmz-*_COMMAND_(1).
 
 ## Declared commands
 
-*account*, *ai*, *aside*, *backup*, *chat*, *driver*, *env*, *epic*, *flow*,
+*account*, *ai*, *aside*, *backup*, *chat*, *device*, *driver*, *env*, *epic*, *flow*,
 *flowverse*, *graph*, *help*, *host*, *notice*, *nous*, *remote*, *runtime*, *secret*,
 *settings*, *skill* and *workspace*, with every command under them, are
 declared commands. For each:

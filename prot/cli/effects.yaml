@@ -164,6 +164,8 @@ network:
 
 env:
   read:
+    - HMZ_DEVICE_TOKEN
+    - HMZ_DEVICE_SOCKET
     - HUMANIZE_HOME
     - CI
     - XDG_CONFIG_HOME
@@ -206,6 +208,10 @@ env:
     - DYLD_FALLBACK_LIBRARY_PATH
     - DYLD_IMAGE_SUFFIX
   write:
+    - HMZ_DEVICE_CONTEXT
+    - HMZ_DEVICE_TOKEN  # remove from child
+    - HMZ_DEVICE_SOCKET
+    - CUDA_VISIBLE_DEVICES
     # The installation snapshot, including unsets, passed to the daemon by its service manager.
     - HUMANIZE_HOME
     - XDG_CONFIG_HOME
@@ -222,6 +228,7 @@ env:
 
 subprocess:
   exec:
+    - "{device:argv}"  # foreground hmz device run command in the current job
     - "{python}"  # this machine's daemon, where none is present; `-Pm pip` and the `-Pc` version check for `hmz update`
     - ssh
     - wsl.exe
@@ -236,6 +243,7 @@ subprocess:
     - objdump
     - ld
   ipc:
+    - unix://{job:HMZ_DEVICE_SOCKET}
     - unix://${XDG_RUNTIME_DIR}/hmz/daemon.sock
     - unix://${TMPDIR}/hmz-{uid}/daemon.sock
     - stdio:{ssh,wsl.exe}  # destination login and connect: prot/daemon/effects.yaml

@@ -386,6 +386,46 @@ def test_reviews_survive_delivery_and_reopening_until_decided() -> None:
     assert "待审批 (1): E2" in changed.get()
 
 
+def test_compare_uses_resolved_command_allocations() -> None:
+    visit = {
+        "node": "sample",
+        "goal": "measure",
+        "base": "base",
+        "candidate": "rev",
+        "status": "verified",
+    }
+    job = {
+        "role": "verify",
+        "candidate": "rev",
+        "status": "verified",
+        "fingerprint": "profile",
+        "devices": "on-demand",
+        "measurement": json.dumps(
+            {"protocol": "p", "evidence": "log", "metrics": {"rate": 2}}
+        ),
+    }
+    state: Row = {
+        "revision": 2,
+        "visits": {"V1": visit, "V2": visit},
+        "jobs": {"J1": dict(job, visit="V1"), "J2": dict(job, visit="V2")},
+    }
+    history = [
+        {"seq": i, "kind": "finished", "data": {"job": f"J{i}", "answer": "ok"}}
+        for i in (1, 2)
+    ]
+    first = {"devices": "exclusive:remote:west"}
+    second = {"devices": "exclusive:remote:east"}
+    state["jobs"]["J1"]["commands"] = json.dumps([first])
+    for commands, message in (
+        ([], "no unique device"),
+        ([first, second], "no unique device"),
+        ([second], "devices mismatch"),
+        ([first, first], "Verification reports"),
+    ):
+        state["jobs"]["J2"]["commands"] = json.dumps(commands)
+        assert message in render("/compare V1 V2", state, history)
+
+
 def test_waits_follow_ownership_and_nested_pauses() -> None:
     state: Row = {
         "paused": True,

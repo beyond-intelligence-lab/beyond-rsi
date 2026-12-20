@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from hmz.runtime.graph_reply import record
 
@@ -60,6 +60,23 @@ class Report(BaseModel):
     evidence: Text
     metrics: dict[Metric, int | float] = Field(max_length=32)
     proposals: list[Proposal] = Field(max_length=4)
+    outcome: Literal["success", "negative", "blocked", "partial"] | None = None
+    reason: Text | None = None
+    checkpoint: Text | None = None
+
+    @model_validator(mode="after")
+    def validate_outcome(self) -> Self:
+        if any(getattr(self, key) is None for key in self.model_fields_set):
+            raise ValueError("Omit unknown fields instead of null.")
+        if not self.outcome and (self.reason or self.checkpoint):
+            raise ValueError("Experiment details require outcome.")
+        if self.outcome in {"blocked", "partial"} and not (
+            self.reason and self.checkpoint
+        ):
+            raise ValueError(
+                "Blocked or partial experiments need reason and checkpoint."
+            )
+        return self
 
 
 def normalized(target: str) -> str:
@@ -97,6 +114,9 @@ def report_fields(answer: str | Reply, job: Fields, edges: dict[str, Fields]) ->
             }
         )
     return {
-        "report": report.model_dump_json(exclude={"proposals"}),
+        "report": report.model_dump_json(exclude={"proposals"}, exclude_none=True),
+        **report.model_dump(
+            include={"outcome", "reason", "checkpoint"}, exclude_none=True
+        ),
         "proposals": json.dumps(proposals, ensure_ascii=False),
     }

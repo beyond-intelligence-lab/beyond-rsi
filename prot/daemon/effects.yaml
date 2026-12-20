@@ -154,6 +154,7 @@ network:
     - ssh://{rpc:runtime}:*  # an ssh runtime runtimes.check is given unsaved, by the ssh env driver's check
     - docker+{settings:runtimes}  # tcp://{host}:{port}, ssh://..., a context, a Unix socket
   listen:
+    - unix://${TMPDIR}/hmz.*/device.sock  # job-scoped graph.device only
     - unix://${XDG_RUNTIME_DIR}/hmz/daemon.sock
     - unix://${XDG_RUNTIME_DIR}/hmz/ai-*.sock
     - unix://${XDG_RUNTIME_DIR}/hmz/ingress.sock  # the clients the network connector carries, whose TLS-PSK the daemon completes (asyncapi.yaml `ingress`); its network is prot/connector/effects.yaml's
@@ -180,6 +181,9 @@ env:
     - "{login:variable}"  # the exports of the user's login shell, locally or on a stdio destination
     - UV_TOOL_BIN_DIR
     - CUDA_VISIBLE_DEVICES
+    - HMZ_DEVICE_CONTEXT
+    - HMZ_DEVICE_TOKEN
+    - HMZ_DEVICE_SOCKET
     - LD_LIBRARY_PATH
     - WSL_DISTRO_NAME
     - DOCKER_HOST
@@ -210,6 +214,9 @@ env:
     - GIT_INDEX_FILE  # isolated graph patch construction and replay checks
     - NVIDIA_TF32_OVERRIDE
     - CUDA_VISIBLE_DEVICES
+    - HMZ_DEVICE_CONTEXT
+    - HMZ_DEVICE_TOKEN
+    - HMZ_DEVICE_SOCKET
     - CUDA_HOME
     - LD_LIBRARY_PATH
     - VIRTUAL_ENV

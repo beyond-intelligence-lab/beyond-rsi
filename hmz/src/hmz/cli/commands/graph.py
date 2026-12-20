@@ -22,7 +22,7 @@ def _run(call: Call) -> None:
         for name in ("graph", *_args[command])
         if getattr(call, name) is not None
     }
-    result = call.client.call(f"graph.{command}", params)
+    result = call.client.graphs.request(command, params)
     call.answers(result, [json.dumps(result, ensure_ascii=False)])
 
 
@@ -122,8 +122,13 @@ def _step(
             f"Choose one action from {json.dumps(allowed)} or done. Reply only with "
             "JSON using the chosen operation name as op and string values in params. "
             'To finish return {"op":"done","params":{}}. '
-            "Only root visits omit via. Your edges await human selection. "
-            "after, from_job and lock are optional. "
+            "Only root visits omit via. Your edges start deferred; selection is "
+            "separate from this run. "
+            "after, from_job, lock and devices are optional. "
+            f"GPU allowlist: {state.get('profile', {}).get('gpu', '')}. "
+            "Use devices=none without hardware, on-demand for intermittent access, "
+            "shared:KIND:ID for concurrent-safe work or exclusive:KIND:ID for isolation. "
+            "Use gpu for configured GPUs, xpu for local devices, remote for whole machines. "
             "from_job requires via and a completed verify job. "
             f"Use agent {call.agent} for work and verify. "
             "After a resolved decision continue the visit. "
@@ -205,8 +210,8 @@ _args = {
     "history": (),
     "visit": ("node", "goal", "via", "after", "from_job"),
     "edge": ("source", "target", "reason", "decision"),
-    "work": ("visit", "agent", "task", "lock"),
-    "verify": ("visit", "agent", "task"),
+    "work": ("visit", "agent", "task", "lock", "devices"),
+    "verify": ("visit", "agent", "task", "devices"),
     "publish": ("visit",),
     "pause": ("visit",),
     "resume": ("visit",),
@@ -279,8 +284,8 @@ _fields = {
     "show": "repo branch base revision visits jobs edges paused profile feedback questions",
     "visit": "visit node goal path base via after from_job shared",
     "edge": "edge source target reason decision",
-    "work": "job visit chat candidate answer status",
-    "verify": "job visit chat candidate answer status measurement",
+    "work": "job visit chat candidate answer status outcome reason checkpoint commands",
+    "verify": "job visit chat candidate answer status measurement commands",
     "publish": "visit commit",
     "pause": "paused",
     "resume": "paused",
@@ -330,13 +335,19 @@ def _arg(name: str, op: str = "") -> Arg:
             (f"--{name}",),
             {
                 "cuda": "CUDA root",
-                "gpu": "GPU index or UUID",
+                "gpu": "comma-separated GPU indices or UUIDs",
                 "vram": "minimum free GPU MiB",
                 "cpu": "CPU count",
                 "ram": "RAM MiB",
                 "python": "Python environment root",
             }[name],
             metavar=name.upper(),
+        )
+    if name == "devices":
+        return Arg(
+            ("--devices",),
+            "auto, none, on-demand, shared:gpu:any or named leases separated by commas",
+            metavar="REQUEST",
         )
     if name in {"lock", "via"}:
         return Arg(

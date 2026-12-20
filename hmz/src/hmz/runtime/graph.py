@@ -66,6 +66,9 @@ def project(events: list[Event]) -> Event:
             if kind == "question":
                 questions[data["question"]] = dict(data)
             job = jobs[data["job"]]
+            for key in ("commands", "outcome", "reason", "checkpoint"):
+                if key in data:
+                    job[key] = data[key]
             if "measurement" in data:
                 job["measurement"] = data["measurement"]
             if "report" in data:
@@ -150,6 +153,9 @@ def overview(events: list[Event], state: Event, *, live: bool) -> Event:
             run.update(d)
     for item in queue.values():
         job = state["jobs"].get(item.get("job"), {})
+        for key in ("outcome", "reason", "checkpoint"):
+            if key in job:
+                item[key] = job[key]
         if item["status"] == "waiting" and job.get("status") == "ready":
             item["status"] = "ready"
     if run.get("status") in {"running", "draining"} and not live:
@@ -160,6 +166,10 @@ def overview(events: list[Event], state: Event, *, live: bool) -> Event:
     return dict(result, nodes=nodes, run=run, queue=queue)
 
 
+class AdmissionPendingError(ValueError):
+    """A graph state change can make the same assignment admissible."""
+
+
 def admit(state: Event, visit: str, role: str, lock: str) -> Fields:
     """Return a visit if all running assignments allow this one."""
     if visit not in state["visits"]:
@@ -168,9 +178,9 @@ def admit(state: Event, visit: str, role: str, lock: str) -> Fields:
     if current.get("storage") == "archived":
         raise ValueError("Restore the archived visit first.")
     if current.get("held"):
-        raise ValueError("Visit paused.")
+        raise AdmissionPendingError("Visit paused.")
     if current["status"] == "waiting":
-        raise ValueError("Visit has pending decisions.")
+        raise AdmissionPendingError("Visit has pending decisions.")
     if current["status"] == "ready" and current.get("candidate") and role != "verify":
         raise ValueError("Resume verification of the frozen candidate first.")
     if current["status"] in {"verified", "published"}:
@@ -179,9 +189,9 @@ def admit(state: Event, visit: str, role: str, lock: str) -> Fields:
         if job["status"] != "running":
             continue
         if lock and job["lock"] == lock:
-            raise ValueError("Resource busy.")
+            raise AdmissionPendingError("Resource busy.")
         if job["visit"] == visit and "verify" in {role, job["role"]}:
-            raise ValueError("Verification requires exclusive access.")
+            raise AdmissionPendingError("Verification requires exclusive access.")
     return current
 
 

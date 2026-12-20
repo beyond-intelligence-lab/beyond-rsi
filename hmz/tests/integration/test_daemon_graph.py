@@ -482,6 +482,270 @@ def test_graph(
     assert "foreground_output" in console("/usage\n/quit\n")
 
 
+def test_gpu_planning_and_cancelled_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    smi = tmp_path / "bin" / "nvidia-smi"
+    smi.write_text(
+        "#!/bin/sh\necho '0, GPU-a, 2048, 535'\necho '1, GPU-b, 2048, 535'\n"
+    )
+    smi.chmod(0o755)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            """def answer(said):
+    if said.startswith("Graph exploration"):
+        state = json.loads(said.split("State:\\n")[1])
+        if not state["run"]["steps"]:
+            return '{"op":"work","params":{"visit":"V1","task":"missing devices"}}'
+        if not state["queue"] and "Specify devices" in said:
+            return json.dumps(dict(op="work", params=dict(
+                visit="V1", task="cancel", devices="exclusive:gpu:1")))
+        if any(q["status"] == "failed" for q in state["queue"].values()):
+            return '{"op":"done"}'
+        return '{"op":"wait"}'
+    if said.startswith("cancel"):
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == "GPU-b"
+        return "HMZ_ASK: approve?\\nInfo: Operation cancelled by user"
+    if said.startswith("check snapshot"):
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == "GPU-a,GPU-b"
+        commit = re.search(r"verify commit ([a-f0-9]+)", said).group(1)
+        return "PASS " + commit + "\\nOperation canceled by user."
+    if said.startswith("reuse"):
+        return os.environ["CUDA_VISIBLE_DEVICES"]
+    if said.startswith("experiment"):
+        import subprocess
+        cli = ["hmz", "device"]
+        status = subprocess.run(cli + ["status"], capture_output=True, text=True)
+        if status.returncode:
+            return status.stderr
+        context = json.loads(status.stdout)
+        assert context == json.loads(os.environ["HMZ_DEVICE_CONTEXT"])
+        assert context["devices"] == "on-demand" and not os.environ["CUDA_VISIBLE_DEVICES"]
+        for mode,code in [("shared",7),("exclusive",0)]:
+            script = ("import os,sys; assert 'HMZ_DEVICE_TOKEN' not in os.environ;"
+                      "assert os.environ['CUDA_VISIBLE_DEVICES'] == 'GPU-a';"
+                      "sys.exit("+str(code)+")")
+            child = subprocess.run(cli + ["run","--devices",mode+":gpu:any","--",
+                                    sys.executable,"-c",script], capture_output=True, text=True)
+            if child.returncode != code:
+                return "unexpected child exit: " + str(child.returncode) + child.stderr
+        return "HMZ_RESULT: " + json.dumps(dict(finding="partial", evidence="logs",
+            metrics={}, proposals=[], outcome="partial",
+            reason="first failed", checkpoint="run2"))""",
+        )
+    )
+
+    def run(op: str, *args: str) -> Any:
+        assert cli.main(["graph", op, "gpu", *args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    run("init", str(repo))
+    run("configure", "--gpu", "0,1", "--ram", "1")
+    run("visit", "base", "measure")
+    run("explore", AGENT, "check admission", "--steps", "10")
+    deadline = time.monotonic() + 25
+    while (state := run("status"))["run"]["status"] == "running":
+        assert time.monotonic() < deadline, state["run"]
+        time.sleep(0.1)
+    assert state["run"]["status"] == "done"
+    [ticket] = state["queue"].values()
+    assert ticket["status"] == "failed"
+    assert ticket["devices"] == "exclusive:gpu:GPU-b"
+    assert "cancelled" in ticket["summary"]
+    assert state["questions"] == {}
+    assert cli.main(["graph", "verify", "gpu", "V1", AGENT, "check snapshot"]) == 1
+    assert "cancelled" in capsys.readouterr().err
+    events = run("history")["events"]
+    assert any(e["kind"] == "plan" and e["data"]["op"] == "invalid" for e in events)
+    assert events[-1]["kind"] == "failed"
+    assert events[-1]["data"]["answer"].startswith("PASS ")
+    assert run("status")["visits"]["V1"]["status"] == "failed"
+    assert run("work", "V1", AGENT, "reuse")["answer"] == "GPU-a,GPU-b"
+    result = run("work", "V1", AGENT, "experiment", "--devices", "on-demand")
+    assert result.get("outcome") == "partial", result["answer"]
+    job = run("status")["jobs"][result["job"]]
+    assert job["status"] == "worked"
+    assert job["checkpoint"] == "run2"
+    assert json.loads(job["commands"]) == [
+        {"devices": "shared:gpu:GPU-a", "exit_code": 7},
+        {"devices": "exclusive:gpu:GPU-a", "exit_code": 0},
+    ]
+
+
+def test_blocked_experiment_requires_changed_plan_and_reuses_job_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            '''def answer(said):
+    if said.startswith("Graph exploration"):
+        state = json.loads(said.split("State:\\n")[1])
+        queue = list(state["queue"].values())
+        if any(q["status"] in ("queued","running") for q in queue):
+            return '{"op":"wait"}'
+        if len(queue) >= 2:
+            return '{"op":"done"}'
+        task,devices = "smoke","shared:remote:lab"
+        if queue and "Unchanged experiment" in state["run"]["last"].get("error",""):
+            task,devices = "repair "+queue[0]["checkpoint"],"none"
+        return json.dumps(dict(op="work",params=dict(visit="V1",task=task,devices=devices)))
+    if said.startswith("smoke"):
+        import subprocess
+        for mode in ("shared","exclusive"):
+            child = subprocess.run(["hmz","device","run","--devices",mode+":remote:lab",
+                                    "--","true"],capture_output=True,text=True)
+            if mode == "shared":
+                assert child.returncode == 0,child.stderr
+            else:
+                assert child.returncode != 0 and "outside job lease" in child.stderr
+        return "HMZ_RESULT: "+json.dumps(dict(finding="blocked",evidence="log",
+            outcome="blocked",reason="invented gate",checkpoint="collector",
+            metrics={},proposals=[]))
+    if said.startswith("repair collector"):
+        return "repaired"''',
+        )
+    )
+
+    def run(op: str, *args: str) -> Any:
+        assert cli.main(["graph", op, "blocked", *args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    run("init", str(repo))
+    run("visit", "smoke", "check")
+    run("explore", AGENT, "recover", "--steps", "12")
+    deadline = time.monotonic() + 25
+    while (state := run("status"))["run"]["status"] == "running":
+        assert time.monotonic() < deadline, state["run"]
+        time.sleep(0.1)
+    assert state["run"]["status"] == "done", state["queue"]
+    blocked, repair = state["queue"].values()
+    assert blocked["outcome"] == "blocked"
+    assert repair["summary"] == "repaired"
+    assert json.loads(state["jobs"][blocked["job"]]["commands"]) == [
+        {"devices": "shared:remote:lab", "exit_code": 0}
+    ]
+
+
+def test_device_leases_schedule_parallel_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            """def answer(said):
+    if said.startswith("Graph exploration"):
+        state = json.loads(said.split("State:\\n")[1])
+        queue = list(state["queue"].values())
+        leases = ["shared:remote:lab", "shared:remote:lab", "exclusive:remote:lab",
+                  "none", "shared:remote:lab"]
+        if len(queue) < len(leases):
+            i = len(queue)
+            return json.dumps(dict(op="work",params=dict(
+                visit=f"V{i+1}",task=f"stage{i}",devices=leases[i])))
+        if all(t["status"] == "worked" for t in queue):
+            return '{"op":"done"}'
+        return '{"op":"wait"}'
+    if said.startswith("stage"):
+        import time
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
+        if said.startswith(("stage0", "stage1")):
+            assert "Device lease for this job: shared:remote:lab" in said
+            for _ in range(600):
+                if pathlib.Path("release").exists():
+                    break
+                time.sleep(0.05)
+        return "completed " + said.splitlines()[0]
+    if said.startswith("verify lease"):
+        assert "Device lease for this job: exclusive:remote:lab" in said
+        from concurrent.futures import ThreadPoolExecutor, wait
+        from hmz.reach import Route, dial
+        from hmz.sdk.client import Client
+        route = Route("unix", path=os.environ["HMZ_DEVICE_SOCKET"])
+        token = os.environ["HMZ_DEVICE_TOKEN"]
+        device = "exclusive:remote:lab"
+        with (Client.over(dial(route), kind="cli") as first,
+              Client.over(dial(route), kind="cli") as second):
+            first.graphs.device(token, "acquire", devices=device)
+            with ThreadPoolExecutor(1) as executor:
+                other = executor.submit(second.graphs.device, token, "acquire", devices=device)
+                try:
+                    assert not wait([other], timeout=0.3).done
+                finally:
+                    first.graphs.device(token, "release", exit_code=0)
+                assert other.result(timeout=5)["devices"] == device
+                second.graphs.device(token, "release", exit_code=0)
+        return "PASS " + re.search(r"verify commit ([a-f0-9]+)", said).group(1)""",
+        )
+    )
+
+    def run(op: str, *args: str) -> Any:
+        assert cli.main(["graph", op, "devices", *args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    run("init", str(repo))
+    visits = [Path(run("visit", f"node{i}", "parallel")["path"]) for i in range(5)]
+    run("explore", AGENT, "parallel", "--steps", "30")
+    deadline = time.monotonic() + 25
+    try:
+        while True:
+            state = run("status")
+            queue = list(state["queue"].values())
+            if (
+                len(queue) == 5
+                and queue[3]["status"] == "worked"
+                and queue[4].get("waiting_for")
+            ):
+                break
+            assert time.monotonic() < deadline, state["run"]
+            time.sleep(0.1)
+        assert [q["status"] for q in queue] == [
+            "running",
+            "running",
+            "queued",
+            "worked",
+            "queued",
+        ]
+        assert "held by devices/" in queue[2]["waiting_for"]
+        assert queue[2]["id"] in queue[4]["waiting_for"]
+        assert (
+            cli.main(
+                [
+                    "graph",
+                    "work",
+                    "devices",
+                    "V3",
+                    AGENT,
+                    "busy",
+                    "--devices",
+                    "exclusive:remote:lab",
+                ]
+            )
+            == 1
+        )
+        assert "held by devices/" in capsys.readouterr().err
+    finally:
+        for folder in visits[:2]:
+            (folder / "release").touch()
+    while (state := run("status"))["run"]["status"] == "running":
+        assert time.monotonic() < deadline, state["run"]
+        time.sleep(0.1)
+    assert state["run"]["status"] == "done"
+    assert [j["visit"] for j in state["jobs"].values()][-2:] == ["V3", "V5"]
+    verified = run(
+        "verify", "V3", AGENT, "verify lease", "--devices", "exclusive:remote:lab"
+    )
+    assert verified["status"] == "verified"
+
+
 def test_multiline_terminal_input(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

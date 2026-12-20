@@ -71,8 +71,9 @@ def _visit(key: str, visit: Row, state: Row, jobs: list[str]) -> Text:
             label.append("…  ", style="dim")
         for jid in running + recent:
             job = state["jobs"][jid]
+            outcome = f" / {job['outcome']}" if job.get("outcome") else ""
             label.append(
-                f"{jid} {job['role']} {job['status']}  ",
+                f"{jid} {job['role']} {job['status']}{outcome}  ",
                 style=_STATES.get(job["status"], ("", "cyan"))[1],
             )
     return label

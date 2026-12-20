@@ -211,6 +211,8 @@ A verification session that actually measured the candidate can append
 on its own line. `/research` shows the source job and
 measurement; `/compare V2 V3` pairs common metrics only on matching protocols
 and known matching environment fingerprints for current verified commits.
+Device allocations must match. For `on-demand`, all commands in a job
+must resolve to one allocation, not just the same request string.
 These remain session reports, not independent proof of the underlying data.
 After five idle seconds the terminal reports human questions, failures,
 then progress. `/usage` distinguishes native Copilot counters, context
@@ -234,6 +236,67 @@ Reservations coordinate configured jobs on this daemon, not external processes.
 Configured jobs receive the visit baseline's `prompts/work.md` or
 `prompts/verify.md`, `docs/memory.md` (each at most 8192 bytes), and the
 first 64 tracked tool names. Review and publish edits before new visits use them.
+
+**Device scheduling**
+
+B receives device scheduling instructions on each exploration turn. See
+the [device-locks skill](.claude/skills/device-locks/SKILL.md) for action
+templates. By default `work` and `verify` hold `--devices` for one job.
+Split preparation, correctness and timing across jobs, or use `on-demand`
+to release a device between commands in the same job:
+
+```sh
+# New graph, before any jobs. Existing single-GPU profiles still work.
+agent=copilot-rsi/gpt-6.1-sol
+hmz graph configure demo --gpu 0,1 --cpu 4 --ram 8192
+hmz graph work demo V1 "$agent" "Build only" --devices none --lock V1
+hmz graph work demo V1 "$agent" "Check accuracy" --devices shared:gpu:0
+hmz graph work demo V2 "$agent" "Smoke test" --devices shared:gpu:0
+hmz graph verify demo V1 "$agent" "Measure latency" --devices exclusive:gpu:0
+hmz graph work demo V2 "$agent" "Test core 2" --devices exclusive:xpu:npu0/core/2
+hmz graph work demo V2 "$agent" "ADB smoke test" --devices shared:remote:phone-a
+hmz graph verify demo V2 "$agent" "HTTP benchmark" --devices exclusive:remote:phone-a
+hmz graph work demo V3 "$agent" "Build, check, measure and analyze" --devices on-demand
+```
+
+Inside that last job, run foreground commands (no background children):
+
+```sh
+hmz device status
+hmz device run --devices shared:gpu:any -- ./accuracy
+hmz device run --devices exclusive:gpu:0 -- ./benchmark
+```
+
+`gpu:any` as the sole request selects one eligible GPU from the graph
+profile, preferring fewer holders. Pin the same UUID for comparisons.
+`on-demand` hides CUDA outside commands. An existing job lease is reused,
+never upgraded. Commands can narrow a lease to a subpath. Within a fixed
+job, `gpu:any` balances across eligible whole GPUs in that grant only.
+Conflicting commands wait for each other. `HMZ_DEVICE_CONTEXT` provides
+graph, job, devices and gpu_allowlist as JSON. Explicit
+site restrictions still apply. The daemon records the resolved leases and
+command exit codes on job settlement, not command arguments or credentials.
+
+`worked` means the worker returned, not that an experiment succeeded.
+In `HMZ_RESULT`, use `outcome` = `success`, `negative`, `partial` or
+`blocked`. The last two require a `reason` and `checkpoint`. B should
+repair the prerequisite or move on instead of repeating the same task.
+See `/pending` for current blockers and `/research` for reported outcomes;
+legacy reports without an outcome are unknown, not evidence of success.
+
+Use the same whole-machine alias for ADB, HTTP and SSH. No connection is
+opened by a lease. Local subpaths coordinate jobs but do not bind hardware.
+Specify multiple leases separated by commas for atomic admission. Direct
+calls refuse conflicts; B's queue waits in order among conflicting requests.
+`/pending` shows leases and blockers. Other devices can proceed. `none`
+hides CUDA. With configured GPUs, B must specify `devices` on every
+exploration job. Manual calls default to `auto`: all configured GPUs
+exclusive, or unmanaged without a profile. A queued exclusive request
+keeps its place ahead of later readers during temporary capacity pressure.
+Only jobs using the same daemon participate. They need no additional
+lock file between visits; external device users need separate coordination.
+
+**Example graph**
 
 ```sh
 repo=$(mktemp -d)
