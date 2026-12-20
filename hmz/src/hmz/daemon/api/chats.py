@@ -237,7 +237,17 @@ def _get(call: Call) -> dict[str, Any]:
     ran = CHATS.named(str(call.params["chat"]))
     said = detail(ran, hosted().get(ran.name), going=CHATS.going(ran))
     if call.params.get("trace") is True:
-        said["trace"] = CHATS.traced(ran)
+        from hmz.runtime.tracing.readers.copilot import transcript
+
+        trace = list(CHATS.traced(ran))
+        seen = {row["key"] for row in trace}
+        for session in ran.sessions:
+            if f"{session.backend}:{session.ident}" in seen:
+                continue
+            if row := transcript(session):
+                trace.append(row)
+                seen.add(row["key"])
+        said["trace"] = trace
     return said
 
 

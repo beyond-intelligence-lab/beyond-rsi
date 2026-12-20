@@ -422,6 +422,55 @@ def test_a_chat_nothing_can_tell_goes_is_carried_on_by_the_process_that_takes_it
 # ------------------------------------------------------------- a chat's own record
 
 
+def test_copilot_chat_trace_reads_only_recorded_sessions(
+    project: Path, user: Peer, tmp_path: Path
+) -> None:
+    home = tmp_path / ".copilot"
+    config().mkdir(parents=True, exist_ok=True)
+    (config() / "settings.toml").write_text(
+        QUIET
+        + tomlkit.dumps(
+            {
+                "clis": {
+                    "copilot-rsi": {
+                        "command": ["copilot", "--acp"],
+                        "state": [str(home)],
+                    }
+                }
+            }
+        )
+    )
+    with Epic("", "first", project, kind="chat") as chat:
+        for ident in ("first", "second", "unrelated"):
+            folder = home / "session-state" / ident
+            folder.mkdir(parents=True)
+            messages = [
+                {
+                    "timestamp": "2026-12-17T10:53:47.366Z",
+                    "type": kind,
+                    "data": {"content": content},
+                }
+                for kind, content in (
+                    ("user.message", ident),
+                    ("assistant.reasoning", "private"),
+                    ("assistant.message", "ok"),
+                )
+            ]
+            (folder / "events.jsonl").write_text(
+                "\n".join(map(json.dumps, messages)) + "\n{"
+            )
+            if ident != "unrelated":
+                chat.session("assistant", "copilot-rsi", "local", ident)
+        chat.stopped()
+    params = {"chat": chat.path.name}
+    assert "trace" not in user.call("chat.get", params, timeout=30)
+    trace = user.call("chat.get", {**params, "trace": True}, timeout=30)["trace"]
+    assert [[a["args"] for a in s["actions"]] for s in trace] == [
+        [{"prompt": "first"}, {"text": "ok"}],
+        [{"prompt": "second"}, {"text": "ok"}],
+    ]
+
+
 def test_a_chat_is_written_down_as_a_chat_and_is_no_epic(
     project: Path, user: Peer
 ) -> None:

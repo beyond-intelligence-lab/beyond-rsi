@@ -2,18 +2,76 @@
 
 from __future__ import annotations
 
+import json
 import time
 from collections import deque
+from itertools import pairwise
 from typing import Any, cast
 
 from pydantic_core import from_json
 from rich.console import Console, Group
 from rich.live import Live
 from rich.markdown import Markdown
+from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.text import Text
 
+from hmz.cli.graph_views import blockers, proposals, run_label
 from hmz.cli.output import colours
+
+type Row = dict[str, Any]
+
+
+def _answer(raw: str) -> str:
+    try:
+        value: object = json.loads(
+            raw.strip().removeprefix("```json").removesuffix("```")
+        )
+    except ValueError:
+        return ""
+    if not isinstance(value, dict):
+        return ""
+    reply = cast("Row", value)
+    text = reply.get("text")
+    if isinstance(text, str) and text:
+        return text
+    if reply.get("view") in ("/graph", "/research", "/pending", "/help"):
+        return f"Displayed {reply['view']}"
+    return "Proposed actions (history only)" if reply.get("actions") else ""
+
+
+def recent(chat: Row, memory: list[str]) -> list[tuple[str, str]]:
+    """Recover only completed foreground exchanges, never executable plans."""
+    turns: deque[tuple[str, str]] = deque(maxlen=8)
+    keys = {f"{s['backend']}:{s['ident']}" for s in chat.get("sessions", [])}
+    for session in chat.get("trace", []):
+        if session.get("key") not in keys:
+            continue
+        user = ""
+        for action in session["actions"]:
+            args = action["args"]
+            if action["category"] == "turn":
+                prompt = args.get("prompt")
+                user = (
+                    prompt.partition("\nUser: ")[2]
+                    if isinstance(prompt, str)
+                    and prompt.startswith("Graph console A. ")
+                    else ""
+                )
+            elif action["category"] == "message" and user:
+                text = args.get("text")
+                if isinstance(text, str) and (reply := _answer(text)):
+                    turns.append((user, reply))
+                    user = ""
+    if not chat:
+        for question, answer in pairwise(memory):
+            if (
+                question.startswith("User: ")
+                and answer.startswith("A: ")
+                and (reply := _answer(answer[3:]))
+            ):
+                turns.append((question[6:], reply))
+    return list(turns)
 
 
 def preview(raw: str) -> str:
@@ -38,6 +96,10 @@ class Terminal:
         self.console = Console(no_color=not colours(), highlight=False, emoji=False)
         self.graph = graph
         self.status = ""
+        self.reviews: dict[str, Row] = {}
+        self.announced: set[str] = set()
+        self.waits: dict[str, str] = {}
+        self.shown: dict[str, str] = {}
         self.context = ""
         self.tools: deque[str] = deque(maxlen=8)
         self.calls = 0
@@ -47,9 +109,43 @@ class Terminal:
         self.spinner = Spinner("dots", style="cyan")
 
     def update(self, state: dict[str, Any]) -> None:
-        mode = "paused" if state["paused"] else state["run"].get("status", "idle")
+        mode = "paused" if state["paused"] else run_label(state["run"])
         running = sum(j["status"] == "running" for j in state["jobs"].values())
         self.status = f"B: {mode}  ·  {running} active jobs"
+        self.reviews = proposals(state)
+        self.announced.intersection_update(self.reviews)
+        self.waits = blockers(state)
+        self.shown = {k: v for k, v in self.shown.items() if self.waits.get(k) == v}
+
+    def announce_reviews(self) -> None:
+        """Show each outstanding decision once per opening and keep its ID pinned."""
+        for key, edge in self.reviews.items():
+            if key in self.announced:
+                continue
+            body = Text(f"{key}  {edge['source']} → {edge['target']}", style="bold")
+            body.append(f"  ·  {edge.get('job') or edge['proposal']}\n", style="dim")
+            body.append(edge.get("hypothesis") or edge["reason"], style="default")
+            body.append(
+                f"\n请告诉 A 选择、暂缓或拒绝 {key}。查看详情: /pending", style="yellow"
+            )
+            self.console.print(
+                Panel(body, title="需要你决定 · 待审批路径", border_style="yellow")
+            )
+            self.announced.add(key)
+        changed = [
+            f"{key} · {message}"
+            for key, message in self.waits.items()
+            if self.shown.get(key) != message
+        ]
+        if changed:
+            self.console.print(
+                Panel(
+                    Text("\n\n".join(changed)),
+                    title="等待处理 · /pending",
+                    border_style="yellow",
+                )
+            )
+            self.shown = self.waits.copy()
 
     def progress(self, kind: str, text: str) -> None:
         if kind == "tool":
@@ -86,8 +182,17 @@ class Terminal:
         self.console.print(Text("A", style="bold cyan"))
         self.console.print(Markdown(text, hyperlinks=False))
 
+    def restore(self, turns: list[tuple[str, str]]) -> None:
+        if not turns:
+            return
+        self.console.rule("Recent conversation with A", style="dim")
+        for user, reply in turns:
+            self.console.print(Text("❯ " + user, style="bold"))
+            self.reply(reply)
+        self.console.rule("Resumed", style="dim")
+
     def prompt(self, buffer: str, *, confirming: bool, pending: int) -> Group:
-        mode = "confirm yes / no" if confirming else "ready"
+        mode = "confirm y/n" if confirming else "ready"
         fields = [f"A: {mode}", self.status, self.graph]
         if pending:
             fields.append(f"{pending} notifications")
@@ -104,6 +209,17 @@ class Terminal:
         line.append(buffer, style="default")
         line.append(" ", style="reverse")
         bar = Text("  ·  ".join(fields), style="dim")
+        if self.reviews:
+            ids = ", ".join(list(self.reviews)[:4])
+            bar.append(
+                f"  ·  待审批 ({len(self.reviews)}): {ids}  /pending",
+                style="bold yellow",
+            )
+        if self.waits:
+            ids = ", ".join(list(self.waits)[:4])
+            bar.append(
+                f"  ·  待处理 ({len(self.waits)}): {ids}  /pending", style="bold yellow"
+            )
         return Group(*([details] if details else []), line, bar)
 
     def input_frame(self) -> Live:

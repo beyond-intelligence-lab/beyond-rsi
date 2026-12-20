@@ -9,6 +9,8 @@ from rich.console import Group
 from rich.text import Text
 from rich.tree import Tree
 
+from hmz.cli.graph_views import proposals, run_label
+
 type Row = dict[str, Any]
 
 _DETAIL_LIMIT = 110
@@ -95,7 +97,7 @@ def diagram(state: Row, width: int) -> Group:
     header = Text(f"Graph r{state['revision']}", style="bold cyan")
     if state["paused"]:
         header.append("  PAUSED", style="bold yellow")
-    mode = run.get("status", "idle")
+    mode = run_label(run)
     header.append("  ·  B ")
     if run:
         header.append(f"{run['run']} ")
@@ -109,9 +111,7 @@ def diagram(state: Row, width: int) -> Group:
         jobs[job["visit"]].append(jid)
         active += job["status"] == "running"
     title.append(f"  ·  Running jobs {active}")
-    pending = [
-        k for k, e in edges.items() if e.get("proposal") and e["decision"] == "deferred"
-    ]
+    pending = list(proposals(state))
     pending.extend(k for k, q in state["questions"].items() if q["route"] == "user")
     notes = Text()
     if pending:

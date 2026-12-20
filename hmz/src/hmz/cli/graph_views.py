@@ -61,17 +61,24 @@ def proposal(actions: list[Row], agent: str, *, chinese: bool) -> str:
     lines.extend(
         [
             "",
-            ("Confirm: yes to execute / no to cancel", "输入 yes 执行  /  no 取消")[
-                lang
-            ],
+            (
+                "Confirm: y/yes to execute · n/no to cancel",
+                "输入 y/yes/是/确认 执行  ·  n/no/否/取消 取消",
+            )[lang],
         ]
     )
     return "\n".join(lines)
 
 
-def receipt(op: str, result: Row, *, chinese: bool) -> str:
+def receipt(op: str, result: Row, *, chinese: bool, paused: bool = False) -> str:
     """Only describe the operation acknowledged by the daemon."""
     lang = int(chinese)
+    if paused and op in {"explore", "steer", "decide", "answer", "resume"}:
+        key = result.get("run") or result.get("edge") or result.get("question") or ""
+        return (
+            f"{op} {key} recorded. Graph still paused. Ask A to resume the whole graph.",
+            f"已记录 {op} {key}。全图仍暂停。请告诉 A 解除全图暂停。",
+        )[lang]
     if op == "explore":
         return (
             f"B started exploration {result['run']}. Follow progress with /graph.",
@@ -143,10 +150,24 @@ HELP = """\
 /help           Show these commands"""
 
 
+def run_label(run: Row) -> str:
+    """Show whether a live conductor last chose to wait or needs correction."""
+    mode = run.get("status", "idle")
+    if mode == "running":
+        last = run.get("last", {}).get("op")
+        if last == "wait":
+            return "waiting for changes"
+        if last == "invalid":
+            return "invalid plan"
+    return mode
+
+
 def _graph(state: Row) -> str:
     run = state["run"]
-    mode = "paused" if state["paused"] else run.get("status", "idle")
+    mode = "paused" if state["paused"] else run_label(run)
     lines = [f"Graph r{state['revision']} | {mode}"]
+    if run.get("error"):
+        lines.append(f"B: {run['error']}")
     children: dict[str, list[str]] = {}
     labels: dict[str, str] = {}
     for key, visit in state["visits"].items():
@@ -174,23 +195,99 @@ def _graph(state: Row) -> str:
     return "\n".join(lines)
 
 
-def _pending(state: Row) -> str:
-    lines = ["Graph paused"] if state["paused"] else []
-    for eid, edge in state["edges"].items():
-        if edge.get("proposal") and edge["decision"] == "deferred":
-            lines.append(
-                f"user | {eid} {edge['source']} -> {edge['target']}: {edge['reason']}"
+def proposals(state: Row) -> dict[str, Row]:
+    """Open human reviews survive delivery of the event that created them."""
+    return {
+        key: edge
+        for key, edge in state["edges"].items()
+        if edge.get("proposal") and edge["decision"] == "deferred"
+    }
+
+
+def blockers(state: Row) -> dict[str, str]:
+    """Current waits, independent of whether their original notices were read."""
+    result: dict[str, str] = {}
+    run = state.get("run", {})
+    if state["paused"]:
+        result["Graph"] = (
+            "Graph paused. Ask A to resume the whole graph. "
+            "Selecting a path or starting an exploration does not lift the pause."
+        )
+    for key, question in state.get("questions", {}).items():
+        route = question["route"]
+        if route == "closed":
+            continue
+        if route == "user":
+            action = f"Your answer needed. Tell A how to answer {key}."
+        elif "decision_chat" in question:
+            action = (
+                f"B could not decide. Ask A to retry B's decision on {key} (resolve)."
             )
+        else:
+            action = f"Waiting for B. If unresolved, ask A to retry {key} (resolve)."
+        result[key] = f"{question['visit']} · {action}\n{question['text']}"
+    for key, visit in state.get("visits", {}).items():
+        if visit.get("held") == key:
+            result[key] = f"Branch paused. Ask A to resume {key} and its descendants."
+    for key, item in state.get("queue", {}).items():
+        if item["status"] == "interrupted":
+            result[key] = f"{item['visit']} interrupted. Inspect before retrying."
+        elif item["status"] == "queued":
+            visit = state["visits"][item["visit"]]
+            if not (
+                state["paused"] or visit.get("held") or visit["status"] == "waiting"
+            ):
+                result[key] = (
+                    f"{item['visit']} queued. Check concurrent jobs and resource availability."
+                )
+    status = run.get("status")
+    if status in {"failed", "interrupted", "limit"}:
+        result[run["run"]] = (
+            f"Exploration stopped ({status}). Inspect /graph before starting another run."
+        )
+    elif status == "running" and not state["paused"]:
+        if run["steps"] >= int(run["limit"]):
+            result[run["run"]] = (
+                "Planning budget exhausted. Waiting for outstanding tasks to finish."
+            )
+        elif (
+            run.get("last", {}).get("op") == "wait"
+            and not result
+            and not proposals(state)
+            and not any(j["status"] == "running" for j in state["jobs"].values())
+        ):
+            result[run["run"]] = (
+                "B requested a wait. No active jobs. Tell A how to guide B to continue."
+            )
+    return result
+
+
+def _pending(state: Row) -> str:
+    lines: list[str] = []
+    waits = blockers(state)
+    if state["paused"]:
+        lines.append(waits["Graph"])
+    for eid, edge in proposals(state).items():
+        lines.append(
+            f"user | {eid} {edge['source']} -> {edge['target']}: {edge['reason']}"
+        )
     for owner in ("user", "B"):
         for key, q in state["questions"].items():
             if q["route"] == owner:
-                lines.append(f"{owner} | {key} {q['visit']}: {q['text']}")
+                lines.append(f"{owner} | {key} {waits[key]}")
     for key, v in state["visits"].items():
         if v.get("held"):
             lines.append(f"{key} paused by {v['held']}")
+            if key in waits:
+                lines.append(f"  {waits[key]}")
     for key, item in state["queue"].items():
         if item["status"] in {"queued", "interrupted"}:
             lines.append(f"{key} {item['visit']} {item['status']}: {item['task']}")
+            if key in waits:
+                lines.append(f"  {waits[key]}")
+    run = state["run"].get("run")
+    if run in waits:
+        lines.append(f"{run} {waits[run]}")
     for key, job in state["jobs"].items():
         if job["status"] == "running":
             lines.append(f"{key} {job['visit']} running: {job['agent']}")

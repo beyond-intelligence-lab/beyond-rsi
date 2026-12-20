@@ -2,7 +2,7 @@ hmz-graph(1)
 
 # NAME
 
-hmz-graph - record research visits and publish verified work
+hmz-graph - manage research visits and verified results
 
 # SYNOPSIS
 
@@ -63,8 +63,15 @@ hmz-graph - record research visits and publish verified work
 
 console is a local line-oriented session with A. Natural language reads
 graph state and can propose explore, steer, edge, decide, pause, resume,
-answer, resolve, archive, restore and publish. Only a separate yes confirms a displayed
-write plan. Plans run in order and stop on error without rollback.
+answer, resolve, archive, restore and publish. Only a separate y, yes, 是
+or 确认 confirms a displayed write plan. n, no, 否 or 取消 cancels it.
+Ignore case and surrounding whitespace. Blank or unrecognized answers
+leave the plan pending and prompt again without executing anything.
+Plans run in order and stop on error without rollback.
+Console exploration proposals default to 100 conductor turns unless the
+user specifies a budget. Guidance requires an active exploration with
+turns remaining. Starting another exploration requires a new confirmation;
+approval to guide a run never authorizes starting a replacement.
 Background reports are read-only: after five seconds idle, human decisions
 precede failures and blocked decisions, then progress, FIFO within a class.
 Console input takes precedence. Exit with /quit or EOF. /usage reports
@@ -185,6 +192,11 @@ explore returns a run ID and status immediately. One exploration per graph
 runs in the local daemon for at most N conductor turns. Each turn can
 propose an edge, decide an unclaimed edge, create a visit, queue work or
 verification using the same agent specification, wait for change or finish.
+An unambiguous wrapped wait is treated as wait, never as a write.
+Invalid plans count against the budget and the next turn receives feedback.
+Five consecutive invalid plans stop planning; after outstanding assignments
+drain the run ends failed and the console receives a failure notice.
+An accepted plan resets the count. Superseded plans do not count as errors.
 The first visit may be a root; subsequent autonomous visits require a
 selected edge. Publication remains manual. Independent assignments may
 overlap; pending decisions block only their visit. Outstanding assignments
@@ -198,6 +210,9 @@ deferred or rejected with a reason, overriding B for future traversal
 without undoing existing visits. Both wake a waiting conductor.
 
 # OPTIONS
+
+*-h*, *--help*
+	Show help and exit.
 
 *--agent* _AGENT_
 	Console agent and default conductor (copilot-rsi/gpt-6.1-sol).
@@ -270,6 +285,9 @@ As in *hmz*(1).
 
 Console memory, estimated totals, cursor and pending reports persist in
 the local state directory under hmz/console/GRAPH.json (console.schema.json).
+The optional errors array holds the last 20 console errors, oldest first:
+at (Unix seconds), op (operation), run (last observed run ID or empty),
+kind (error category) and message (original error text without redaction).
 
 The graph branch holds shared code, docs/ and tools/. Detached worktrees
 are kept in .hmz-graph-GRAPH beside REPO. History is kept under the

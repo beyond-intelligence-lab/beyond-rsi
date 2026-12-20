@@ -120,7 +120,8 @@ def _step(
         prompt += (
             f"\nPrevious action result: {json.dumps(previous, ensure_ascii=False)[:2500]}\n"
             f"Choose one action from {json.dumps(allowed)} or done. Reply only with "
-            '{"op":"action","params":{}} using string parameter values. '
+            "JSON using the chosen operation name as op and string values in params. "
+            'To finish return {"op":"done","params":{}}. '
             "Only root visits omit via. Your edges await human selection. "
             "after, from_job and lock are optional. "
             "from_job requires via and a completed verify job. "

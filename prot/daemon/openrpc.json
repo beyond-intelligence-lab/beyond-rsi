@@ -9200,7 +9200,7 @@
     {
       "name": "graph.explore",
       "summary": "Start one daemon-local bounded exploration per graph.",
-      "description": "Start one daemon-local bounded exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. B may propose deferred edges but cannot approve proposals.",
+      "description": "Start one daemon-local bounded exploration per graph. Returns run ID and status. Queue independent work/verify, grow selected paths, never publish. Wait on events; no automatic replay after daemon interruption. Unknown graph, invalid input or conflicting state: 400. B may propose deferred edges but cannot approve proposals. An unambiguous wrapped wait is a wait, never a write. Invalid plans consume steps and receive corrective feedback. Five consecutive invalid plans stop planning and end the run as failed after assignments drain. Accepted plans reset the count; superseded plans do not count as errors.",
       "paramStructure": "by-name",
       "params": [
         {

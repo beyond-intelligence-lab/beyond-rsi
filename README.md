@@ -115,13 +115,16 @@ The default is one workspace per repository under HMZ local state. An
 explicit workspace stores only `.beyond.json`; graph history and sessions
 stay in HMZ. Reopen with `beyond --workspace ./experiment`, `beyond --resume`
 (last opened), or `beyond --resume GRAPH` (including existing HMZ graphs).
-Reopening does not unpause research or replay tasks. Use `/quit` to leave.
+In an interactive terminal, reopening shows up to eight recent exchanges
+with A from the foreground chat, when available. It does not call the
+model to reconstruct history, restore confirmations, unpause research or
+replay tasks. Use `/quit` to leave.
 
 In an interactive terminal A previews streamed text when available, then
 renders the final reply as Markdown. The prompt shows B's state, running
 jobs and context usage when reported. Press **Ctrl+T** at the prompt to
 toggle the last eight tool titles without submitting your input. Proposed
-writes always stay visible and require `yes`. Piped and JSON output omit
+writes always stay visible and require explicit confirmation. Piped and JSON output omit
 the temporary frames.
 
 Run `beyond doctor` to check the local daemon and launch a read-only sandbox
@@ -134,8 +137,20 @@ exit when idle before retrying. This probe does not test Copilot sign-in.
 Open `hmz graph console GRAPH` for an existing local graph (default agent
 `copilot-rsi/gpt-6.1-sol`, override with `--agent`). Ask A about the graph
 or tell it to guide B. The console shows proposed actions in order with
-their scope, arguments and planning limits. Type `yes` to execute or `no`
-to cancel. For machine-readable output use `hmz graph console GRAPH --json`.
+their scope, arguments and planning limits. Type `y`, `yes`, `是` or `确认`
+to execute, or `n`, `no`, `否` or `取消` to cancel. Case and surrounding
+whitespace are ignored. A typo or blank line keeps the plan pending.
+For machine-readable output use `hmz graph console GRAPH --json`.
+Console proposals default to **100 planning steps** unless you specify a
+budget (for example, `explore for 12 steps`). B can finish earlier. If B
+stops before you confirm guidance, starting a new exploration requires
+fresh confirmation. The console keeps the latest 20 errors, including
+the original error text, in `errors` in
+`${XDG_STATE_HOME:-$HOME/.local/state}/hmz/console/GRAPH.json`.
+During exploration, B can wait for a decision without polling the model.
+Malformed plans receive corrective feedback. After five consecutive invalid
+plans, B stops planning, drains outstanding jobs and reports failure to A.
+Check `/graph` for the reason and `/pending` for decisions.
 Ask A to show the graph, list pending decisions or compare visits. For
 the same views without a model call, enter `/graph`, `/pending` or
 `/compare V1 V2`. `/help` lists the controls. You can inspect these views
@@ -143,7 +158,14 @@ while a write plan awaits confirmation.
 In an interactive terminal, `/graph` shows B's step budget, pending reviews
 and the research tree. Each visit separates code provenance and recent jobs
 from outgoing paths. Failed assignments appear even if no job started.
-Use `/pending` for decision details. Redirected output stays compact.
+Pending path proposals from B and workers appear as review cards on
+opening and when the console becomes idle. Their IDs stay beside the
+prompt until selected or rejected, even after a progress report.
+The prompt also tracks unanswered questions, graph and branch pauses,
+queued or interrupted tasks and stopped explorations. `/pending` shows
+who can act: answer user questions, retry B's decisions with `resolve`,
+or resume the paused scope. Approving a path does not lift a pause.
+Redirected output stays compact.
 `/research` shows self-reported metrics, evidence, hypotheses and compressed
 storage. A worker may return `HMZ_RESULT:` followed by JSON matching
 `prot/daemon/schemas/research-result.schema.json`. At most four proposals

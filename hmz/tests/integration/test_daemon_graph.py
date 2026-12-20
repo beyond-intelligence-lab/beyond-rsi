@@ -42,7 +42,7 @@ def test_graph(
     if said.startswith("Graph decision"):
         return "ABSTAIN" if "unknown" in said else "HMZ_ANSWER: FP32"
     if said.startswith("Graph console A"):
-        if said.endswith("探索融合"):
+        if said.endswith(("探索融合", "探索融合 3 步")):
             return json.dumps({"text":"建议先研究输入融合。","actions":[
                 {"op":"explore","params":{"message":"比较两个实现","steps":3}}]})
         if said.endswith("show paths"):
@@ -50,8 +50,18 @@ def test_graph(
         return json.dumps({"text":"confirm","actions":[{"op":"pause","params":{}}]})
     if said.startswith("Graph exploration"):
         view = json.loads(said.split("State:\\n")[1])
+        if view["run"]["message"] == "bad plans":
+            if not view["run"]["steps"]:
+                return '{"op":"action","params":{"work":"V5"}}'
+            if view["run"]["steps"] == 1:
+                return '```json\\n{"op":"wait"}\\n```'
+            if view["run"]["steps"] == 2:
+                return 'broken JSON'
+            if "consecutive invalid plans" not in said:
+                return '{"op":"done"}'
+            return '{"op":"wait","op":"done"}'
         if not view["run"]["guidance"]:
-            return '{"op":"wait"}'
+            return '{"op":"action","params":{"wait":""}}'
         if not view["queue"]:
             return '{"op":"work","params":{"visit":"V5","task":"hello"}}'
         return '{"op":"done"}'
@@ -175,7 +185,12 @@ def test_graph(
     assert run("status")["visits"]["V5"]["held"] == "V3"
     run("work", "V5", AGENT, "hello", refused=True)
     run("resume", "--visit", "V3")
+    run("pause")
     run("explore", AGENT, "await guidance", "--steps", "5")
+    paused = run("status")
+    assert paused["paused"]
+    assert paused["run"]["steps"] == 0
+    run("resume")
 
     def until(field: str, value: object) -> Any:
         deadline = time.monotonic() + 25
@@ -186,13 +201,23 @@ def test_graph(
             assert time.monotonic() < deadline, state["run"]
             time.sleep(0.1)
 
-    until("steps", 1)
+    waiting = until("steps", 1)["run"]["last"]
+    assert waiting["op"] == "wait"
+    assert json.loads(waiting["answer"]) == {"op": "action", "params": {"wait": ""}}
     run("explore", AGENT, "duplicate", "--steps", "1", refused=True)
     run("steer", "continue V5")
     final = until("status", "done")
     assert final["nodes"]["next"] == ["V5"]
     assert [t["status"] for t in final["queue"].values()] == ["worked"]
     assert final["visits"]["V4"]["status"] == "waiting"
+    run("explore", AGENT, "bad plans", "--steps", "100")
+    assert until("steps", 2)["run"]["last"]["op"] == "wait"
+    run("steer", "retry")
+    failed = until("status", "failed")
+    assert failed["run"]["steps"] == 7
+    assert "5 consecutive invalid plans" in failed["run"]["error"]
+    assert failed["queue"] == {}
+    assert failed["jobs"] == final["jobs"]
 
     def console(lines: str) -> str:
         monkeypatch.setattr("sys.stdin", io.StringIO(lines))
@@ -201,6 +226,7 @@ def test_graph(
 
     views = console("/help\n/graph\n/pending\n/compare V1 V3\n/compare V1 V1\n/quit\n")
     assert "/compare V1 V2" in views
+    assert "5 consecutive invalid plans" in views
     assert "E1 -> other [deferred]" in views
     assert "E2 -> other [selected]" in views
     assert f"B | {blocked['question']} V4" in views
@@ -280,15 +306,17 @@ def test_graph(
     assert "Not comparable: protocol mismatch" in mismatch
     assert "ms: 11 -> 8" not in mismatch
     run("publish", historical["visit"], refused=True)
-    assert "Cancelled" in console("pause now\nno\n/quit\n")
+    assert "Cancelled" in console("pause now\n N \n/quit\n")
     preview = console("探索融合\nno\n/quit\n")
     assert "等待确认" in preview
     assert "研究目标: 比较两个实现" in preview
-    assert "规划步数上限: 3" in preview
+    assert "规划步数上限: 100" in preview
+    assert "规划步数上限: 3" in console("探索融合 3 步\nno\n/quit\n")
     assert '"params"' not in preview
     assert "已取消" in preview
     assert not run("status")["paused"]
-    accepted = console("pause now\n/graph\nyes\n/usage\n/quit\n")
+    accepted = console("pause now\n/graph\nyse\n\n Y \n/usage\n/quit\n")
+    assert accepted.count("Still pending") == 2
     assert "foreground_input" in accepted
     assert "Scope: entire graph" in accepted
     assert "Done · Pause new work" in accepted

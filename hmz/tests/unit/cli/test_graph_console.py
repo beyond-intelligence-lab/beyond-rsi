@@ -1,14 +1,174 @@
 """Graph console accounting and event delivery."""
 
 import heapq
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from rich.console import Console as RichConsole
 
 from hmz.cli.graph_console import Console, Row, enqueue, estimate, remember
 from hmz.cli.graph_map import diagram
-from hmz.cli.graph_terminal import preview
+from hmz.cli.graph_terminal import Terminal, preview, recent
+from hmz.cli.graph_views import receipt, render
+
+
+@pytest.mark.parametrize(
+    "choice", ["y", " Y ", "YeS", "是", "确认", "n", "N", "NO", "否", "取消"]
+)
+def test_confirmation_only_accepts_whole_answers(tmp_path: Path, choice: str) -> None:
+    call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
+    call.client.call.return_value = {"repo": "demo", "revision": 10, "questions": {}}
+    with (
+        patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
+        patch("hmz.cli.graph_console.atomic.writes"),
+        patch("hmz.cli.graph_console.native", return_value=True),
+        patch("hmz.cli.graph_console.converse") as converse,
+    ):
+        console = Console(call)
+        console.actions = [{"op": "pause", "params": {}}]
+        call.client.call.reset_mock()
+        for invalid in ("", "yes please", "not now", "y/n"):
+            console.line(invalid)
+            assert console.actions
+            call.client.call.assert_not_called()
+        console.line(choice)
+        assert not console.actions
+        if choice in {"y", " Y ", "YeS", "是", "确认"}:
+            call.client.call.assert_called_once_with("graph.pause", {"graph": "demo"})
+        else:
+            call.client.call.assert_not_called()
+        converse.assert_not_called()
+
+
+def test_guide_requires_fresh_approval_after_limit(tmp_path: Path) -> None:
+    call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
+    run: Row = {"run": "R13", "status": "running", "steps": 4, "limit": "5"}
+    state: Row = {
+        "repo": "demo",
+        "revision": 10,
+        "paused": False,
+        "run": run,
+        "jobs": {},
+        "queue": {},
+        "visits": {},
+        "questions": {},
+        "edges": {},
+    }
+    call.client.call.return_value = state
+    answer = '{"actions":[{"op":"steer","params":{"message":"keep going"}}]}'
+    with (
+        patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
+        patch("hmz.cli.graph_console.atomic.writes"),
+        patch("hmz.cli.graph_console.converse", return_value=(answer, "chat")),
+        patch("hmz.cli.graph_console.snapshots", return_value={}),
+        patch("hmz.cli.graph_console.native", return_value=True),
+    ):
+        console = Console(call)
+        console.line("guide B")
+        assert console.actions[0]["op"] == "steer"
+        run.update(status="limit", steps=5)
+        call.client.call.reset_mock()
+        console.line("yes")
+        call.client.call.assert_called_once_with("graph.status", {"graph": "demo"})
+        assert console.actions == [
+            {"op": "explore", "params": {"message": "keep going", "steps": 100}}
+        ]
+        console.line("no")
+        console.line("continue for 12 steps")
+        assert console.actions[0]["params"]["steps"] == 12
+        call.client.call.side_effect = [state, {"run": "R14", "status": "running"}]
+        console.line("yes")
+        call.client.call.assert_called_with(
+            "graph.explore",
+            {
+                "graph": "demo",
+                "agent": call.agent,
+                "message": "keep going",
+                "steps": 12,
+            },
+        )
+        assert not console.actions
+
+
+def test_replaced_run_and_original_error_history(tmp_path: Path) -> None:
+    call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
+    call.client.call.return_value = {"repo": "demo", "revision": 10, "questions": {}}
+    with (
+        patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
+        patch("hmz.cli.graph_console.atomic.writes") as writes,
+    ):
+        console = Console(call)
+        console.guided_run = "R13"
+        console.actions = [{"op": "steer", "params": {"message": "old goal"}}]
+        call.client.call.return_value = {
+            "run": {"run": "R14", "status": "running", "steps": 1, "limit": "10"}
+        }
+        console.line("yes")
+        assert not console.actions
+        assert console.state["errors"][-1]["op"] == "steer"
+        assert console.state["errors"][-1]["run"] == "R14"
+        for i in range(21):
+            call.client.call.side_effect = ValueError(f"failure {i}\n原始信息")
+            console.line("/graph")
+        errors = json.loads(writes.call_args.args[1])["errors"]
+        assert len(errors) == 20
+        assert errors[0]["message"] == "failure 1\n原始信息"
+        assert errors[-1]["message"] == "failure 20\n原始信息"
+
+
+def test_restore_only_displays_foreground_prose(tmp_path: Path) -> None:
+    call = MagicMock(graph="demo", agent="copilot-rsi/test")
+    call.client.call.return_value = {"repo": "demo", "questions": {}, "revision": 2}
+    with (
+        patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
+        patch("hmz.cli.graph_console.atomic.writes"),
+    ):
+        console = Console(call)
+    console.sessions.update({console.front: "front", console.back: "background"})
+    terminal = MagicMock()
+    console.terminal = terminal
+    actions = [
+        {
+            "category": "turn",
+            "args": {"prompt": "Graph console A. private\nUser: 你好\n第二行"},
+        },
+        {"category": "tool", "args": {"text": "hidden"}},
+        {
+            "category": "message",
+            "args": {"text": '{"text":"**你好**","actions":[{"op":"pause"}]}'},
+        },
+    ]
+    call.client.chats.get.return_value.said = {
+        "sessions": [{"backend": "copilot-rsi", "ident": "main"}],
+        "trace": [
+            {"key": "copilot-rsi:child", "actions": actions},
+            {"key": "copilot-rsi:main", "actions": actions},
+        ],
+    }
+    call.client.call.reset_mock()
+    console.restore()
+    call.client.chats.get.assert_called_once_with("front", trace=True)
+    terminal.restore.assert_called_once_with([("你好\n第二行", "**你好**")])
+    assert not console.actions
+    call.client.call.assert_not_called()
+    call.client.chats.get.side_effect = ValueError("missing")
+    console.restore()
+    terminal.console.print.assert_called_once()
+
+
+def test_restore_only_complete_local_pairs() -> None:
+    assert recent(
+        {},
+        [
+            "User: old",
+            "User: test",
+            'A: {"text":"ok"}',
+            "User: new",
+            'A: {"text":"incomplete',
+        ],
+    ) == [("test", "ok")]
 
 
 def test_map_separates_failed_assignment_from_verified_visit_and_review() -> None:
@@ -95,6 +255,143 @@ def test_compaction_boundary_and_totals() -> None:
     assert state["usage"] == {"foreground_input": 9000}
     remember(state, "User: FP32", "answer", "next", "x", "y", "z" * 30000)
     assert "User: FP32" in state["memory"]
+
+
+def test_reviews_survive_delivery_and_reopening_until_decided() -> None:
+    edge = {
+        "source": "V1",
+        "target": "profile",
+        "proposal": "B",
+        "decision": "deferred",
+        "reason": "measure timing",
+    }
+    state: Row = {"paused": False, "run": {}, "jobs": {}, "edges": {"E1": edge}}
+    saved: Row = {"cursor": 0, "pending": []}
+    enqueue(saved, [{"seq": 1, "kind": "edge", "data": edge}], local_reviews=True)
+    assert saved == {"cursor": 1, "pending": []}
+
+    def reopen() -> Terminal:
+        terminal = Terminal("demo")
+        terminal.console = RichConsole(width=100)
+        with terminal.console.capture() as output:
+            terminal.update(state)
+            terminal.announce_reviews()
+            terminal.update(state)
+            terminal.announce_reviews()
+            terminal.console.print(terminal.prompt("", confirming=False, pending=0))
+        assert output.get().count("measure timing") == 1
+        assert "待审批 (1): E1" in output.get()
+        return terminal
+
+    reopen()
+    terminal = reopen()
+    edge["decision"] = "selected"
+    state["edges"]["E2"] = {
+        **edge,
+        "proposal": "worker",
+        "job": "J4",
+        "decision": "deferred",
+    }
+    terminal.update(state)
+    with terminal.console.capture() as changed:
+        terminal.announce_reviews()
+        terminal.console.print(terminal.prompt("", confirming=False, pending=0))
+    assert "E1" not in changed.get()
+    assert "J4" in changed.get()
+    assert "待审批 (1): E2" in changed.get()
+
+
+def test_waits_follow_ownership_and_nested_pauses() -> None:
+    state: Row = {
+        "paused": True,
+        "run": {"run": "R1", "steps": 0, "limit": "100", "status": "running"},
+        "edges": {},
+        "jobs": {},
+        "visits": {
+            "V1": {"held": "V1", "status": "open"},
+            "V2": {"held": "V1", "status": "waiting"},
+        },
+        "queue": {"T1": {"visit": "V2", "status": "queued", "task": "measure"}},
+        "questions": {
+            "Q1": {
+                "visit": "V2",
+                "route": "B",
+                "decision_chat": "c",
+                "text": "precision?",
+            }
+        },
+    }
+    terminal = Terminal("demo")
+    terminal.console = RichConsole(width=110)
+    with terminal.console.capture() as first:
+        terminal.update(state)
+        terminal.announce_reviews()
+        terminal.announce_reviews()
+    assert first.get().count("precision?") == 1
+    assert "resolve" in first.get()
+    assert "Graph paused" in first.get()
+    assert "Graph still paused" in receipt(
+        "decide", {"edge": "E1"}, chinese=False, paused=True
+    )
+    state["paused"] = False
+    state["questions"]["Q1"]["route"] = "user"
+    with terminal.console.capture() as changed:
+        terminal.update(state)
+        terminal.announce_reviews()
+        terminal.console.print(terminal.prompt("", confirming=False, pending=0))
+    assert "Your answer needed" in changed.get()
+    assert "Graph paused" not in changed.get()
+    assert "Q1, V1" in changed.get()
+    state["questions"]["Q1"]["route"] = "closed"
+    state["visits"]["V2"]["status"] = "ready"
+    for v in state["visits"].values():
+        del v["held"]
+    pending = render("/pending", state, [])
+    assert "Q1" not in pending
+    assert "resource availability" in pending
+    state["queue"]["T1"]["status"] = "worked"
+    state["run"]["last"] = {"op": "wait"}
+    assert "guide B" in render("/pending", state, [])
+    state["run"]["status"] = "done"
+    terminal.update(state)
+    assert not terminal.waits
+    assert render("/pending", state, []) == "Nothing pending."
+
+
+def test_foreground_keeps_old_unresolved_decisions(tmp_path: Path) -> None:
+    call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
+    state: Row = {
+        "repo": "demo",
+        "revision": 50,
+        "paused": False,
+        "run": {},
+        "jobs": {},
+        "visits": {},
+        "queue": {},
+        "edges": {f"E{i}": {"decision": "selected"} for i in range(1, 24)},
+        "questions": {f"Q{i}": {"route": "closed"} for i in range(1, 24)},
+    }
+    state["edges"]["E1"] = {
+        "proposal": "B",
+        "decision": "deferred",
+        "target": "profile",
+    }
+    state["questions"]["Q1"] = {"route": "user", "visit": "V1", "text": "precision?"}
+    call.client.call.return_value = state
+    with (
+        patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
+        patch("hmz.cli.graph_console.atomic.writes"),
+        patch(
+            "hmz.cli.graph_console.converse", return_value=('{"text":"ok"}', "chat")
+        ) as ask,
+        patch("hmz.cli.graph_console.snapshots", return_value={}),
+    ):
+        Console(call).line("what needs my approval?")
+    prompt = ask.call_args.args[3]
+    assert '"E1"' in prompt
+    assert "precision?" in prompt
+    assert '"E2"' not in prompt
+    assert '"Q2"' not in prompt
 
 
 def test_priority_and_replayed_batch() -> None:
