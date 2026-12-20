@@ -10,10 +10,36 @@ from unittest import mock
 import pytest
 
 from hmz import where
-from hmz.daemon.carrying import HOST_LOG, Carrier, Printed, keeps, logged, settles
+from hmz.daemon.carrying import (
+    HOST_LOG,
+    Carrier,
+    Printed,
+    keeps,
+    logged,
+    prepare_records,
+    settles,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def test_record_initialization_retries_only_import_lock_contention() -> None:
+    deadlock = type(
+        "_DeadlockError", (RuntimeError,), {"__module__": "_frozen_importlib"}
+    )
+    with mock.patch("importlib.import_module", side_effect=[deadlock(), mock.Mock()]):
+        prepare_records()
+    with (
+        mock.patch("importlib.import_module", side_effect=[deadlock(), deadlock()]),
+        pytest.raises(deadlock),
+    ):
+        prepare_records()
+    with (
+        mock.patch("importlib.import_module", side_effect=[RuntimeError("broken")]),
+        pytest.raises(RuntimeError, match="broken"),
+    ):
+        prepare_records()
 
 
 def test_the_host_log_is_a_file_name() -> None:

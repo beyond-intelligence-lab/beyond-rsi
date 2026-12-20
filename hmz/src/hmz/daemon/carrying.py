@@ -59,6 +59,7 @@ __all__ = [
     "Printed",
     "keeps",
     "logged",
+    "prepare_records",
     "serves",
     "settles",
 ]
@@ -95,6 +96,23 @@ _REDIAL = 1.0
 
 #: How long a runner waits to dial again a daemon that refused it.
 _REFUSED = 10.0
+
+
+def prepare_records() -> None:
+    """Load the record package before concurrent calls can import its children."""
+    import importlib
+
+    try:
+        importlib.import_module("hmz.runtime.epic")
+    except RuntimeError as error:
+        # An embedded daemon can share the interpreter with another cold importer.
+        # Retry only the import, never a chat or any of its tools.
+        if type(error).__name__ != "_DeadlockError" or type(error).__module__ not in {
+            "_frozen_importlib",
+            "importlib._bootstrap",
+        }:
+            raise
+        importlib.import_module("hmz.runtime.epic")
 
 
 def logged(about: str) -> None:

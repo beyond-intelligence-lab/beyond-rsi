@@ -38,9 +38,10 @@ def _hosts_in(workspace: str, slot: str) -> None:
       workspace: The workspace.
       slot: Which of the workspace's hosts.
     """
-    from hmz.daemon.carrying import Printed, keeps, serves
+    from hmz.daemon.carrying import Printed, keeps, prepare_records, serves
     from hmz.runtime import Holding, Host
 
+    prepare_records()
     os.chdir(workspace)
     with contextlib.suppress(OSError, ValueError):
         signal.signal(signal.SIGINT, signal.SIG_IGN)

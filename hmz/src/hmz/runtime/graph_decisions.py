@@ -6,6 +6,7 @@ import json
 import re
 from typing import TYPE_CHECKING
 
+from hmz.model.graph import EXPERIMENT_APPROVAL
 from hmz.runtime.graph_reconciliation import reconciliation
 from hmz.runtime.graph_reply import decision, parse_reply
 
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 CONTINUE = (
     "Permission granted to continue within the existing task and graph permissions. "
     "Choose the best supported option yourself. Verify missing evidence independently; "
-    "do not invent facts or wait for human approval."
+    f"do not invent facts or wait for human approval. {EXPERIMENT_APPROVAL}"
 )
 
 _PERMISSION = re.compile(

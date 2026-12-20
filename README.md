@@ -282,8 +282,12 @@ profile, preferring fewer holders. Pin the same UUID for comparisons.
 never upgraded. Commands can narrow a lease to a subpath. Within a fixed
 job, `gpu:any` balances across eligible whole GPUs in that grant only.
 Conflicting commands wait for each other. `HMZ_DEVICE_CONTEXT` provides
-graph, job, devices and gpu_allowlist as JSON. Explicit
-site restrictions still apply. The daemon records the resolved leases and
+graph, job, devices and gpu_allowlist as JSON. B defaults to approving
+experiments within the authorized scope. Daemon leases are the only internal
+device coordination mechanism. Honor explicit, traceable site restrictions
+that apply, but require no additional clearance or proof of non-interference
+otherwise. This does not approve a result or authorize publication.
+The daemon records the resolved leases and
 command exit codes on job settlement, not command arguments or credentials.
 
 `worked` means the worker returned, not that an experiment succeeded.
@@ -339,6 +343,19 @@ the original reply and the specific error together. A stopped turn or a
 final standalone `Info: Operation cancelled by user` fails the job even
 after a partial `PASS`, report or question. `/reconcile` flags historical
 cancellations for inspection only. Check the worktree before resuming.
+The daemon and each runner load chat record modules before handling
+concurrent requests. Only a module-lock deadlock during that import gets
+one retry. `/pending` distinguishes a failed job without a recorded
+chat from an experiment that ran and failed.
+The next job on a failed visit receives a bounded failure summary and
+partial reply for inspection, not acceptance, along with the previous
+assignment and latest checkpoint when available. Agents can read the same
+graph's repository, docs, tools, and evidence across visit and verification
+checkouts. Other checkouts can change; verify against the assigned snapshot.
+Workers edit only their own checkout. Use graph records supplied by the
+daemon rather than scanning unrelated sessions or protected stores. Verifiers run
+read-only checks in memory and return their report in the reply. If a
+script must be saved, create it in a work job before verification.
 
 On startup, `beyond` and `hmz graph console` check recorded replies for
 missed results without changing the graph. Use `/reconcile` to inspect

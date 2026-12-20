@@ -38,6 +38,7 @@ def test_graph(
         fake.read_text().replace(
             '    if said.startswith("fail: "):',
             """    if said.startswith(("hello", "check docs")):
+        assert "sole internal device coordination" in said
         assert os.environ["OMP_NUM_THREADS"] == "1"
         assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
     if said.startswith("bad report"):
@@ -53,6 +54,8 @@ def test_graph(
             finding="memory bound",evidence="trace #7",metrics={"ms":12.5},
             proposals=[proposal,dict(proposal,target=" FUSION ")]))
     if said.startswith("Graph decision"):
+        assert "Default to approval" in said and "traceable" in said
+        assert "proof of non-interference" in said
         if "Which precision?\\nFor the baseline only." in said:
             return "Reviewed.\\nHMZ_ANSWER: FP32\\nOnly for the baseline."
         if ("Should I use A or B" in said and '"job": "J2"' in said
@@ -71,6 +74,7 @@ def test_graph(
             return json.dumps({"view":"/graph"})
         return json.dumps({"text":"confirm","actions":[{"op":"pause","params":{}}]})
     if said.startswith("Graph exploration"):
+        assert "Default to approval" in said and "device-locks" in said
         view = json.loads(said.split("State:\\n")[1])
         if view["run"]["message"] == "choose path":
             if not view["run"]["steps"]:
@@ -130,6 +134,7 @@ def test_graph(
             return '{"op":"work","params":{"visit":"V5","task":"hello"}}'
         return '{"op":"action","params":{"done":""}}'
     if said.startswith("Graph conductor") and "Choose one action" in said:
+        assert "Default to approval" in said
         if "extra" in said:
             return '{"op":"done"}'
         return '{"op":"visit","params":{"node":"other","goal":"extra","via":"E2"}}'
@@ -225,6 +230,7 @@ def test_graph(
     granted = run("work", "V4", AGENT, "ask:May I proceed?")
     assert granted["route"] == "closed"
     assert granted["by"] == "policy"
+    assert "Default to approval" in granted["reply"]
     assert "decision_chat" not in run("history")["events"][-1]["data"]
     choice = run("work", "V4", AGENT, "ask:Should I use A or B given J2?")
     assert choice["reply"] == "Choose B."
@@ -235,6 +241,7 @@ def test_graph(
         assert "Choose the best" in resolved["reply"]
     fallback = run("work", "V4", AGENT, "ask:malformed")
     assert fallback["route"] == "closed"
+    assert "traceable" in fallback["reply"]
     failure = run("history")["events"][-1]["data"]
     assert failure["answer"] == "HMZ_ANSWER: yes\nHMZ_ANSWER: no"
     assert "Expected one" in failure["error"]
@@ -646,16 +653,27 @@ def test_gpu_planning_and_cancelled_jobs(
         if any(q["status"] == "failed" for q in state["queue"].values()):
             return '{"op":"done"}'
         return '{"op":"wait"}'
+    if said.startswith(("cancel", "check snapshot")):
+        from pathlib import Path
+        root = Path.cwd().parent
+        assert str(root) in said and (root / "V2" / "result").read_text() == "shared"
     if said.startswith("cancel"):
         assert os.environ["CUDA_VISIBLE_DEVICES"] == "GPU-b"
         return "HMZ_ASK: approve?\\nInfo: Operation cancelled by user"
     if said.startswith("check snapshot"):
         assert os.environ["CUDA_VISIBLE_DEVICES"] == "GPU-a,GPU-b"
+        assert "Shared research graph gpu:" in said and "read-only" in said
+        assert "Run checks in memory" in said and "daemon persists your reply" in said
+        assert "Previous failure" in said and "HMZ_ASK: approve?" in said
+        assert '"prior_task": "cancel"' in said
         commit = re.search(r"verify commit ([a-f0-9]+)", said).group(1)
         return "PASS " + commit + "\\nOperation canceled by user."
     if said.startswith("reuse"):
+        assert "Previous failure" in said and "partial_reply_tail" in said
+        assert "HMZ_ASK: approve?" not in said and "Operation canceled by user." in said
         return os.environ["CUDA_VISIBLE_DEVICES"]
     if said.startswith("experiment"):
+        assert "Previous failure" not in said
         import subprocess
         cli = ["hmz", "device"]
         status = subprocess.run(cli + ["status"], capture_output=True, text=True)
@@ -685,6 +703,8 @@ def test_gpu_planning_and_cancelled_jobs(
     run("init", str(repo))
     run("configure", "--gpu", "0,1", "--ram", "1")
     run("visit", "base", "measure")
+    other = Path(run("visit", "evidence", "share")["path"])
+    (other / "result").write_text("shared")
     run("explore", AGENT, "check admission", "--steps", "10")
     deadline = time.monotonic() + 25
     while (state := run("status"))["run"]["status"] == "running":

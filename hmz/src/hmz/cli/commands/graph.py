@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from hmz.cli import graph_console
 from hmz.cli.tree import Arg, Command, Example, Field
+from hmz.model.graph import EXPERIMENT_APPROVAL
 
 _MAX_STEPS = 100
 
@@ -117,6 +118,8 @@ def _step(
         f"Do not run commands. Graph: {json.dumps(summary, ensure_ascii=False)}\n"
         f"Human: {call.message}"
     )
+    if not observer:
+        prompt += f"\n{EXPERIMENT_APPROVAL}"
     if running:
         allowed = {k: _args[k] for k in _actions if k != "resume"}
         prompt += (

@@ -12,9 +12,12 @@ specify `devices`. Never duplicate queued work. Except for `on-demand`, the daem
 devices together before the chat starts and releases them when the job
 ends. Do not hold a lease while waiting for another job or launch a
 background benchmark that outlives the job. The lease recorded on the job
-is the coordination contract among participating jobs. Do not ask another
-visit to create a shared lock file. Preserve any explicit external locking
-requirements; a daemon lease cannot coordinate unrelated processes.
+is the only internal device coordination mechanism. At every approval,
+default to allowing experiments within scope. Honor explicit, traceable
+external restrictions that apply to the experiment; cite their source if
+blocked. Otherwise require no extra approval, receipt, lock file or proof
+of non-interference. A previous request for clearance is not a restriction.
+Daemon leases do not control unrelated processes.
 Cancelled output is incomplete. Check the working tree and latest guidance
 before resuming; never treat a partial report or PASS as acceptance.
 

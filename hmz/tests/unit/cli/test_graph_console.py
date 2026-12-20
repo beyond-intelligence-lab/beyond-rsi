@@ -561,6 +561,11 @@ def test_pending_groups_severity_and_announces_transitions_only() -> None:
     assert "[STATUS] T1" in pending
     assert "[WARNING] user | Q1" in pending
     assert "[ERROR] T2" in pending
+    state["queue"]["T2"]["job"] = "J2"
+    state["jobs"]["J2"] = {"visit": "V2", "status": "failed"}
+    assert "启动失败" in render("/pending", state, [])
+    state["jobs"]["J2"]["chat"] = "recorded"
+    assert "启动失败" not in render("/pending", state, [])
     state["queue"]["T1"]["status"] = "interrupted"
     with terminal.console.capture() as changed:
         terminal.update(state)

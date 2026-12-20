@@ -335,9 +335,15 @@ def blockers(state: Row) -> dict[str, Notice]:
     latest_task = {item["visit"]: key for key, item in queue.items()}
     for key, item in queue.items():
         if item["status"] == "failed" and latest_task[item["visit"]] == key:
+            job = state.get("jobs", {}).get(item.get("job"))
+            failure = (
+                "启动失败 · 未记录会话 · 不代表实验失败"
+                if job and not job.get("chat")
+                else "任务失败"
+            )
             result[key] = Notice(
                 "ERROR",
-                f"{item['visit']} 任务失败 · {item.get('summary') or 'See /graph.'}",
+                f"{item['visit']} {failure} · {item.get('summary') or 'See /graph.'}",
             )
         if item["status"] == "interrupted":
             result[key] = Notice(

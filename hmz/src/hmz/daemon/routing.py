@@ -121,11 +121,13 @@ class Router:
         ingress: socket.socket | None = None,
         kept: bool = False,
     ) -> None:
+        from hmz.daemon.carrying import prepare_records
         from hmz.daemon.hosts import Hosts
         from hmz.daemon.reach import Links
         from hmz.daemon.sessions import Idems
         from hmz.trust.secrets import Secrets
 
+        prepare_records()
         self._at = at
         self._listening = listening
         self._ingress = ingress
