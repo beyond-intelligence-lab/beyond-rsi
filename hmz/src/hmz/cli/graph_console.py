@@ -936,6 +936,8 @@ class InputLine:
                 self.cursor = max(0, self.cursor - 1)
             elif sequence in {"[C", "OC"}:
                 self.cursor = min(len(self.text), self.cursor + 1)
+            elif sequence == "[3~" and self.cursor < len(self.text):
+                self.text = self.text[: self.cursor] + self.text[self.cursor + 1 :]
             elif char == "A" and self._offset < len(self._history):
                 if not self._offset:
                     self._draft = self.text, self.cursor

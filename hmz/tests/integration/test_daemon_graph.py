@@ -901,7 +901,7 @@ def test_multiline_terminal_input(
                 os.write(
                     master,
                     (
-                        "前缀尾\x1b[D\x1b[200~行1\r\n行2\ry\n/quit\n\x1b[201~"
+                        "前缀删尾\x1b[D\x1b[D\x1b[3~\x1b[200~行1\r\n行2\ry\n/quit\n\x1b[201~"
                         "末\x1b[C\n下一行\x1b[13;2u结束\r/quit\r"
                     ).encode(),
                 )

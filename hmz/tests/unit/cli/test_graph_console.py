@@ -99,6 +99,14 @@ def test_cursor_edits_across_lines_and_restores_with_draft() -> None:
     assert line.cursor == 0
 
 
+def test_delete_removes_next_character_or_line_break_without_moving() -> None:
+    line = InputLine()
+    for char in "甲乙\n丙\x1b[3~" + "\x1b[D" * 3 + "\x1b[3~" * 2:
+        line.edit(char)
+    assert line.text == "甲丙"
+    assert line.cursor == 1
+
+
 def test_input_history_stops_at_eight_and_restores_the_draft() -> None:
     line = InputLine(f"命令 {number}" for number in range(8))
 

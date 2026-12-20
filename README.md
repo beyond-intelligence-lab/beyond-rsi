@@ -129,7 +129,7 @@ from the restored conversation. New submissions replace the oldest entries.
 Down past the newest entry restores your unfinished draft and cursor.
 **Left** and **Right** move across characters and line breaks, including
 while A replies. Typing and pasting insert at the cursor; Backspace
-removes the character to its left. **Ctrl+J**
+removes the character to its left and **Delete** removes the one to its right. **Ctrl+J**
 inserts a newline. **Shift+Enter** also works if the terminal sends a
 distinct key sequence. Terminals supporting bracketed paste keep a
 multiline paste in one editable draft, including while A replies.
