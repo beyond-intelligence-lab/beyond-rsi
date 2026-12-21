@@ -284,12 +284,32 @@ def budget_label(run: Row) -> str:
     return " · ".join(parts)
 
 
+def lease_lines(state: Row) -> list[str]:
+    """Use live allocations, never infer command ownership from a running job."""
+    lines: list[str] = []
+    for jid, job in state["jobs"].items():
+        if job["status"] != "running":
+            continue
+        prefix = f"{jid} · {job.get('visit', '-')}"
+        if "device_leases" not in job and job.get("devices") == "on-demand":
+            lines.append(f"{prefix} · lease unknown (older daemon)")
+        for lease in job.get("device_leases", []):
+            minutes, seconds = divmod(lease["elapsed_seconds"], 60)
+            duration = f"{minutes}m{seconds:02}s" if minutes else f"{seconds}s"
+            line = f"{prefix} · {lease['state']} {duration} · {lease['devices']}"
+            if reason := lease.get("waiting_for"):
+                line += f" · {reason.removeprefix(lease['devices'].partition(':')[2] + ' ')}"
+            lines.append(line)
+    return lines
+
+
 def _graph(state: Row) -> str:
     run = state["run"]
     mode = "paused" if state["paused"] else run_label(run)
     lines = [f"Graph r{state['revision']} | {mode}"]
     if "limit" in run:
         lines.append(budget_label(run))
+    lines.extend(lease_lines(state))
     if run.get("error"):
         lines.append(f"B: {run['error']}")
     lines.extend(

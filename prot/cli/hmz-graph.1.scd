@@ -176,6 +176,16 @@ refuse contention; queued assignments wait in order among conflicting
 eligible requests, without blocking unrelated devices. Status includes
 devices on new jobs and assignments and waiting_for on blocked assignments,
 identifying the holder or earlier request for device contention.
+Running jobs with device context include device_leases, a live array of
+{devices, state, elapsed_seconds, waiting_for?}. Each held or waiting
+entry measures whole seconds since acquisition or enqueue respectively.
+waiting_for identifies the current blocker when known. An empty array
+means no lease or request; absence on older daemons means unknown.
+These snapshots do not advance the graph revision or enter job history.
+For autonomous phone experiments use on-demand and acquire exclusive
+remote access only for one device operation or inseparable timing pair.
+Release before analysis, unrelated work or waiting. Explicit fixed
+job grants retain their original lifetime.
 On a graph with configured GPUs, B must supply devices explicitly for
 each exploration work or verify action. Omission is an invalid plan and
 receives corrective feedback. Direct commands still default to auto.

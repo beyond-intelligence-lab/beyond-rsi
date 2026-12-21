@@ -9,7 +9,8 @@ import secrets
 import socket
 import tempfile
 import threading
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -53,6 +54,44 @@ class Job:
     spec: Fields
     commands: Pool
     records: list[Event]
+    started: float = field(default_factory=time.monotonic)
+    waiting: dict[str, tuple[str, float]] = field(
+        default_factory=dict[str, tuple[str, float]]
+    )
+    held: dict[str, tuple[str, float]] = field(
+        default_factory=dict[str, tuple[str, float]]
+    )
+    sequence: int = 0
+
+    def leases(self, now: float) -> list[Event]:
+        result: list[Event] = []
+        grant = self.context["devices"]
+        if grant not in {"none", "on-demand"}:
+            result.append(
+                {
+                    "devices": grant,
+                    "state": "held",
+                    "elapsed_seconds": int(now - self.started),
+                }
+            )
+        for resolved, since in self.held.values():
+            result.append(
+                {
+                    "devices": resolved,
+                    "state": "held",
+                    "elapsed_seconds": int(now - since),
+                }
+            )
+        for slot, (request, since) in self.waiting.items():
+            entry: Event = {
+                "devices": request,
+                "state": "waiting",
+                "elapsed_seconds": int(now - since),
+            }
+            if reason := self.commands.blocker(slot, command=True):
+                entry["waiting_for"] = reason
+            result.append(entry)
+        return result
 
 
 class Commands:
@@ -60,6 +99,15 @@ class Commands:
         self.changed = changed
         self.jobs: dict[str, Job] = {}
         self.active: dict[object, tuple[Job, str, str]] = {}
+
+    def snapshot(self, graph: str, jobs: Event) -> None:
+        """Attach ephemeral device state only to the returned status projection."""
+        with self.changed:
+            now = time.monotonic()
+            for job in self.jobs.values():
+                key = job.context["job"]
+                if job.context["graph"] == graph and key in jobs:
+                    jobs[key] = {**jobs[key], "device_leases": job.leases(now)}
 
     def bind(self, graph: str, job: Fields, spec: Fields) -> str:
         token = secrets.token_hex(32)
@@ -140,6 +188,7 @@ class Commands:
             if active := self.active.pop(peer, None):
                 job, slot, resolved = active
                 job.commands.release(slot)
+                job.held.pop(slot, None)
                 job.records.append(
                     {
                         "devices": resolved,
@@ -167,9 +216,11 @@ class Commands:
             if op != "acquire" or request in {"auto", "none", "on-demand"}:
                 raise ValueError("Specify shared or exclusive devices.")
             claims = devices(job.spec, request)
-            slot = "command:" + secrets.token_hex(16)
+            job.sequence += 1
+            slot = f"{job.context['graph']}/{job.context['job']}/C{job.sequence}"
             spec = job.spec
             job.commands.enqueue(slot, claims, spec, command=True)
+            job.waiting[slot] = (request, time.monotonic())
             try:
                 while True:
                     if call.cancelled.is_set() or call.peer.closed:
@@ -182,12 +233,37 @@ class Commands:
                         claims = job.commands.acquire(
                             slot, spec, claims, owner=slot, command=True
                         )
-                    except (DeviceBusyError, CapacityError):
-                        self.changed.wait(timeout=1)
+                    except DeviceBusyError:
+                        # Unrelated graph events also notify this condition. Retry
+                        # admission only when the conflict clears or the call ends.
+                        self.changed.wait_for(
+                            lambda: (
+                                call.cancelled.is_set()
+                                or call.peer.closed
+                                or token not in self.jobs
+                                or not job.commands.blocker(slot, command=True)
+                            ),
+                            timeout=1,
+                        )
+                        continue
+                    except CapacityError:
+                        # External memory pressure can change without a notification.
+                        self.changed.wait_for(
+                            lambda: (
+                                call.cancelled.is_set()
+                                or call.peer.closed
+                                or token not in self.jobs
+                            ),
+                            timeout=2,
+                        )
                         continue
                     resolved = describe(claims)
+                    if job.context["devices"] == "on-demand":
+                        job.held[slot] = (resolved, time.monotonic())
                     self.active[call.peer] = job, slot, resolved
                     call.peer.closing(lambda: self.release(call.peer))
                     return {**job.context, "devices": resolved}
             finally:
+                job.waiting.pop(slot, None)
                 job.commands.withdraw(slot)
+                self.changed.notify_all()

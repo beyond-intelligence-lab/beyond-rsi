@@ -73,6 +73,12 @@ def parallel_context(state: dict[str, Any]) -> dict[str, Any]:
         for tid, item in queued.items()
         if item.get("waiting_for")
     }
+    for jid in running:
+        leases = state["jobs"][jid].get("device_leases", [])
+        if leases and all(lease["state"] == "waiting" for lease in leases):
+            waiting[jid] = "; ".join(
+                lease.get("waiting_for") or lease["devices"] for lease in leases
+            )
     review = "check dependencies and capacity"
     if state["paused"] or run.get("status") != "running":
         review = "not scheduling"

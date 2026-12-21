@@ -9448,7 +9448,7 @@
     },
     {
       "name": "graph.status",
-      "summary": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. Jobs and assignments expose reported outcome, reason and checkpoint separately from status; absence means unknown. Jobs include commands when recorded. B repairs prerequisites before retrying blocked work.",
+      "summary": "Return revision, paused, run (including status and step count), nodes grouped by name, visits, edges, jobs, questions and queue. Jobs and assignments expose reported outcome, reason and checkpoint separately from status; absence means unknown. Jobs include commands when recorded. Running jobs with device context include transient device_leases without changing revision. B repairs prerequisites before retrying blocked work.",
       "description": "Return revision, paused, run, nodes grouped by name, visits, edges, jobs, questions and queue. Run includes steps (legacy runs retain turn counts), limit (decimal string or continuous), elapsed_seconds, configured max_seconds and max_tokens, tokens when metered, and reason for budget or manual stop. New assignments and jobs include devices; running jobs hold their resolved devices. Blocked assignments include waiting_for with the reason and, for device conflicts, the holder or earlier request. While outstanding assignments drain after planning stops, run.status is draining with target (done, limit, stopped or failed), reason and any error. At any budget limit, after already queued and running jobs settle, status finalizing permits up to three additional conductor calls to review results, decide existing proposals under current policy or finish with optional summary and checkpoint. Reject new work, verify, visit and edge actions with budget feedback. No steering or new exploration. Record finalization_calls and any summary, checkpoint or finalization_error. Continue token accounting without charging steps. Finish as limit unless stopped or metering fails. Cancelled queued assignments have status cancelled. Pending decisions and resume remain available. Interrupted runs require inspection. Unknown graph, invalid input or conflicting state: 400. Includes unverified reports in jobs, proposals in edges, storage metadata in visits and patches (integer count, bytes and limit on disk).",
       "paramStructure": "by-name",
       "params": [
@@ -9463,7 +9463,22 @@
       "result": {
         "name": "status",
         "schema": {
-          "type": "object"
+          "type": "object",
+          "properties": {
+            "jobs": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "device_leases": {
+                    "type": "array",
+                    "description": "Live grants and pending requests. Empty means idle; omitted means unknown. Never includes private tokens, command lines or socket paths.",
+                    "items": {"$ref":"#/components/schemas/GraphDeviceLease"}
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "errors": [
@@ -13438,6 +13453,17 @@
           "jobs": {"type": "integer", "minimum": 0}
         },
         "additionalProperties": false
+      },
+      "GraphDeviceLease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["devices", "state", "elapsed_seconds"],
+        "properties": {
+          "devices": {"type":"string","description":"Requested devices when waiting, resolved devices when held."},
+          "state": {"enum":["held","waiting"]},
+          "elapsed_seconds": {"type":"integer","minimum":0,"description":"Whole monotonic seconds in this state."},
+          "waiting_for": {"type":"string","description":"Conflicting holder or earlier request, when known."}
+        }
       },
       "GraphDevices": {
         "type": "string",

@@ -18,6 +18,12 @@ external restrictions that apply to the experiment; cite their source if
 blocked. Otherwise require no extra approval, receipt, lock file or proof
 of non-interference. A previous request for clearance is not a restriction.
 Daemon leases do not control unrelated processes.
+For autonomous phone work and verification always use `on-demand`.
+Acquire `exclusive:remote:ID` inside the driver loop immediately before
+each device operation. Finish the foreground operation and exit to release
+before analysis, retries, preparation or waits. Keep only an inseparable
+timing pair together. Never wrap an entire validation suite. Check each
+running job's `device_leases` for holders and waiters; absent means unknown.
 Cancelled output is incomplete. Check the working tree and latest guidance
 before resuming; never treat a partial report or PASS as acceptance.
 
@@ -76,8 +82,8 @@ Example turns (substitute the configured UUID, visits and commands):
 | Two GPUs for one benchmark | `exclusive:gpu:0,exclusive:gpu:1` |
 | Bindable local partition | `exclusive:gpu:0/core/2` |
 | Logical XPU core or whole accelerator | `shared:xpu:npu0/core/3` or `exclusive:xpu:npu0` |
-| ADB smoke test on phone A | `shared:remote:phone-a` |
-| HTTP test on that same phone | `shared:remote:phone-a` |
+| ADB smoke test on phone A | `exclusive:remote:phone-a` |
+| HTTP test on that same phone | `exclusive:remote:phone-a` |
 | SSH benchmark on that same phone | `exclusive:remote:phone-a` |
 | Coordinated local and remote experiment | `shared:gpu:0,exclusive:remote:lab1` |
 

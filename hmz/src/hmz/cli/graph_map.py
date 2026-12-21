@@ -10,7 +10,7 @@ from rich.console import Console, Group
 from rich.text import Text
 from rich.tree import Tree
 
-from hmz.cli.graph_views import budget_label, proposals, run_label
+from hmz.cli.graph_views import budget_label, lease_lines, proposals, run_label
 
 type Row = dict[str, Any]
 
@@ -140,6 +140,9 @@ def _branches(state: Row) -> dict[str, list[str]]:
 def diagram(state: Row, width: int) -> Group:
     """Traverse visits and paths separately, including edge-to-edge forks."""
     header, title, notes = _overview(state)
+    for line in lease_lines(state):
+        notes.append("\n" if notes else "")
+        notes.append(line, "cyan")
     visits, edges = state["visits"], state["edges"]
     children = _branches(state)
     jobs: dict[str, list[str]] = defaultdict(list)
@@ -188,7 +191,10 @@ class Browser:
         self.refresh(state)
 
     def refresh(self, state: Row) -> None:
+        previous = self.path.copy(), self.selected
+        offset = self.offset
         self.state = state
+        self.leases = lease_lines(state)
         self.header, self.title, self.notes = _overview(state)
         self.children = _branches(state)
         for jid, job in state["jobs"].items():
@@ -203,6 +209,8 @@ class Browser:
         ):
             self.path.pop()
         self._select(self.selected)
+        if previous == (self.path, self.selected):
+            self.offset = offset
 
     def _select(self, key: str = "") -> None:
         self.items = self.children[self.path[-1] if self.path else ""]
@@ -307,6 +315,10 @@ class Browser:
             fields = ("hypothesis", "reason", "job", "proposal")
         elif key in self.state["jobs"]:
             row = self.state["jobs"][key]
+            for line in lease_lines({"jobs": {key: row}}):
+                details.append("\n" + line, "bold cyan")
+            if row.get("device_leases") == []:
+                details.append("\nNo device held or requested", "dim")
             fields = ("reason", "checkpoint", "devices", "candidate")
             for field, title in (
                 ("report", "Self-reported"),
@@ -342,6 +354,14 @@ class Browser:
         if self.items:
             crumb.append(f"   {index + 1}/{len(self.items)}", "dim")
         lines = [self.header.copy(), self.title.copy(), crumb]
+        limit = min(4, max(0, height - 12))
+        if limit and self.leases:
+            lines.extend(
+                Text(line, "yellow" if "· waiting " in line else "cyan")
+                for line in self.leases[:limit]
+            )
+            if len(self.leases) > limit:
+                lines[1].append(f"  ·  +{len(self.leases) - limit} more leases")
         if self.notes:
             lines.append(Text(" ".join(self.notes.plain.split()), "yellow"))
         if self.items:

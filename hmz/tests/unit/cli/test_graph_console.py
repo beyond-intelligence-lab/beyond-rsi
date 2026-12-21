@@ -502,6 +502,50 @@ def test_browser_groups_paths_and_jobs_without_selectable_headings() -> None:
     assert "J16" in visible
 
 
+def test_browser_shows_command_lease_handoff_without_revision_change() -> None:
+    device = "exclusive:remote:byron"
+    held = {"devices": device, "state": "held", "elapsed_seconds": 81}
+    waiting = {
+        "devices": device,
+        "state": "waiting",
+        "elapsed_seconds": 32,
+        "waiting_for": "remote:byron held by demo/J1/C1",
+    }
+    job = {"visit": "V1", "status": "running", "role": "work", "devices": "on-demand"}
+    state: Row = {
+        "revision": 9,
+        "paused": False,
+        "run": {},
+        "questions": {},
+        "edges": {},
+        "queue": {},
+        "visits": {"V1": {"node": "engine", "status": "work"}},
+        "jobs": {
+            "J1": {**job, "device_leases": [held]},
+            "J2": {**job, "device_leases": [waiting]},
+        },
+    }
+    browser = Browser(state)
+    console = RichConsole(width=90, height=22)
+    with console.capture() as capture:
+        console.print(browser.frame(console))
+    assert "J1 · V1 · held 1m21s · exclusive:remote:byron" in capture.get()
+    assert "J2 · V1 · waiting 32s" in capture.get()
+    assert "held by demo/J1/C1" in render("/graph", state, [])
+    state["jobs"] = {
+        "J1": {**job, "device_leases": []},
+        "J2": {**job, "device_leases": [held]},
+    }
+    browser.refresh(state)
+    with console.capture() as capture:
+        console.print(browser.frame(console))
+    assert "J2 · V1 · held" in capture.get()
+    assert "J1 · V1 · held" not in capture.get()
+    assert "waiting 32s" not in capture.get()
+    state["jobs"] = {"J1": job}
+    assert "lease unknown" in render("/graph", state, [])
+
+
 def test_browser_pages_job_evidence_and_handles_removed_queue_entry() -> None:
     state: Row = {
         "revision": 1,
@@ -539,6 +583,8 @@ def test_browser_pages_job_evidence_and_handles_removed_queue_entry() -> None:
     second = render_job()
     assert "J1 [worked]" not in second
     assert "Self-reported" in second
+    browser.refresh(state)
+    assert render_job() == second
     browser.navigate("[A")
     assert render_job() == first
     browser.navigate("[6~")

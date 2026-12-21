@@ -303,6 +303,14 @@ use the same device. An exclusive lease excludes other participating jobs
 on that device, including its subresources. An on-demand lease lasts only
 for the command that needs the device. None of these leases protects files.
 
+For phone work, request `on-demand` and put `hmz device run --devices
+exclusive:remote:phone-a -- ./measure-pair` inside the driver loop.
+Release after one operation or indivisible timing pair, before preparing,
+waiting or analyzing. Use one phone alias across all transports. `/graph`
+refreshes every two seconds and shows the live holder, waiting requests,
+duration and blocker. A running job may have no device. Missing live
+information from an older daemon is not evidence of an idle device.
+
 In this example, two workers need to edit the same file in V2. V3 can
 build independently. Read from top to bottom to see when each lock is free.
 

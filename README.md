@@ -198,7 +198,10 @@ Use **↑/↓** to select a visit, path or job and **Enter/→** to
 open it. Inside a job or other leaf, **↑/↓** or **k/j** scrolls the
 details one line at a time. **Esc/←** goes back one level or returns to the conversation at
 the root. **q** exits from any level. **PgUp/PgDn** pages through the
-details and **r** refreshes the snapshot.
+details. The browser refreshes every two seconds; **r** refreshes immediately.
+Live device rows show the job, visit, held or waiting time, device and
+blocker. Open the job for the full list. An older daemon may report
+unknown lease state; a running job does not necessarily hold a device.
 Browsing never confirms a pending action. Piped and JSON output keep the
 text tree.
 
@@ -305,6 +308,14 @@ separate worktrees can proceed independently. A work lock reserves no GPU.
 use the same device. An exclusive lease excludes other participating jobs
 on that device, including its subresources. An on-demand lease lasts only
 for the command that needs the device. None of these leases protects files.
+
+For phone experiments, schedule `on-demand` and put the lease **inside**
+the driver loop. Prepare inputs before acquiring, then run one foreground
+operation (or one inseparable A/B timing pair) with
+`hmz device run --devices exclusive:remote:phone-a -- ./measure-pair`.
+Exit the command before scoring, waiting or preparing the next case.
+Use the same phone alias for ADB and other transports. Do not wrap a
+whole validation suite: the daemon cannot split a running command.
 
 In this example, two workers need to edit the same file in V2. V3 can
 build independently. Read from top to bottom to see when each lock is free.

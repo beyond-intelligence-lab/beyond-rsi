@@ -495,6 +495,8 @@ def test_command_can_finish_when_parent_occupies_last_cpu() -> None:
     with patch("os.process_cpu_count", return_value=1):
         pool.acquire("parent", spec, devices(spec, "on-demand"))
         pool.enqueue("next", claims, spec)
+        pool.enqueue("child", claims, spec, command=True)
+        assert not pool.blocker("child", command=True)
         pool.acquire("child", spec, claims, owner="child", command=True)
         pool.release("child")
         pool.release("parent")

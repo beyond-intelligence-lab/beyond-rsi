@@ -345,7 +345,13 @@ def _prepare(
             "\nCUDA is hidden until a foreground command obtains its own lease. "
             "Use hmz device run --devices MODE:KIND:ID -- COMMAND. "
             "Share only concurrent-safe work; use exclusive for isolation or timing. "
-            "Finish all device processes inside that command."
+            "Acquire immediately before one device operation, finish it in the "
+            "foreground and exit immediately to release. Put the lease INSIDE "
+            "the orchestrator, not around the whole script. Never wrap an entire "
+            "validation suite, preparation, analysis, retries or waits. Reacquire "
+            "between independent cases. For phone timing keep only one inseparable "
+            "comparison pair together under exclusive:remote:ID; use the same ID "
+            "across transports. Never release while device work is still running."
         )
     elif params["devices"] == "none":
         task += (
@@ -696,6 +702,7 @@ def busy() -> bool:
 
 
 def _resources(name: str, view: Event) -> None:
+    _commands.snapshot(name, view["jobs"])
     for key, item in view["queue"].items():
         if item["status"] == "queued":
             owner = f"{name}/{key}"
@@ -1205,6 +1212,10 @@ def _plan(
         "for concurrent-safe access, exclusive:KIND:ID for isolation, mutation or "
         'timing. For intermittent access set "devices":"on-demand" on the job, '
         "then use hmz device run --devices MODE:KIND:ID -- COMMAND. "
+        "Always schedule phone work and verification on-demand. Require one "
+        "exclusive remote command per device operation or indivisible timing pair, "
+        "never a suite-wide lease. Check running jobs' device_leases for holders "
+        "and waiters; do not mistake an on-demand job for a reservation. "
         "Never combine on-demand with a device ID. A none job cannot acquire "
         "devices even if its task requests them. "
         "A worked job does not imply experiment success. Read outcome, reason and "

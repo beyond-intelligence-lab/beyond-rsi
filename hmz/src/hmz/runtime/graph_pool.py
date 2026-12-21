@@ -248,14 +248,18 @@ class Pool:
                 return f"{device} reserved for earlier {earlier}"
         return ""
 
-    def blocker(self, owner: str) -> str:
+    def blocker(self, owner: str, *, command: bool = False) -> str:
         with self._lock:
             claims = self._waiting.get(owner, {})
             if owner in self._flexible:
                 return min(
-                    (self._blocker(owner, {k: v}) for k, v in claims.items()), key=len
+                    (
+                        self._blocker(owner, {k: v}, command=command)
+                        for k, v in claims.items()
+                    ),
+                    key=len,
                 )
-            return self._blocker(owner, claims)
+            return self._blocker(owner, claims, command=command)
 
     def acquire(
         self,

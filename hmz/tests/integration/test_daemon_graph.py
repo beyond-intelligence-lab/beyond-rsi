@@ -1163,6 +1163,9 @@ def test_device_leases_schedule_parallel_branches(
         device = "exclusive:remote:lab"
         with (Client.over(dial(route), kind="cli") as first,
               Client.over(dial(route), kind="cli") as second):
+            with Client.over(dial(route), kind="cli") as interrupted:
+                interrupted.graphs.device(token, "acquire", devices=device)
+            # Disconnecting without release must not strand the next command.
             first.graphs.device(token, "acquire", devices=device)
             with ThreadPoolExecutor(1) as executor:
                 other = executor.submit(second.graphs.device, token, "acquire", devices=device)
@@ -1236,6 +1239,95 @@ def test_device_leases_schedule_parallel_branches(
         "verify", "V3", AGENT, "verify lease", "--devices", "exclusive:remote:lab"
     )
     assert verified["status"] == "verified"
+
+
+def test_phone_lease_hands_off_before_job_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            r'''def answer(said):
+    if said.startswith("Graph exploration"):
+        state = json.loads(said.split("State:\n")[1])
+        if len(state["queue"]) < 2:
+            return json.dumps(dict(op="work", params=dict(
+                visit="V"+str(len(state["queue"])+1), devices="on-demand", task="phone")))
+        if all(t["status"] == "worked" for t in state["queue"].values()):
+            return '{"op":"done"}'
+        return '{"op":"wait"}'
+    if said.startswith("phone"):
+        import subprocess, time
+        script = """import pathlib,time
+pathlib.Path("acquired").touch()
+for _ in range(500):
+    if pathlib.Path("release").exists(): break
+    time.sleep(0.05)
+"""
+        subprocess.run(["hmz", "device", "run", "--devices", "exclusive:remote:phone-a",
+                        "--", sys.executable, "-c", script], check=True)
+        pathlib.Path("analyzing").touch()
+        for _ in range(500):
+            if pathlib.Path("finish").exists(): break
+            time.sleep(0.05)
+        return "done"
+''',
+        )
+    )
+    call = Call(("graph", "console"), argparse.Namespace(graph="phones", agent=AGENT))
+
+    def rpc(op: str, **params: str) -> dict[str, Any]:
+        return call.client.call("graph." + op, {"graph": "phones", **params})
+
+    paths: dict[str, Path] = {}
+    try:
+        rpc("init", repo=str(repo))
+        for name in ("baseline", "candidate"):
+            visit = rpc("visit", node=name, goal="measurement")
+            paths[visit["visit"]] = Path(visit["path"])
+        rpc("explore", agent=AGENT, message="compare")
+        deadline = time.monotonic() + 30
+        while True:
+            jobs = rpc("status")["jobs"]
+            leases = {
+                lease["state"]: jid
+                for jid, job in jobs.items()
+                for lease in job.get("device_leases", [])
+            }
+            if "waiting" in leases and "held" in leases:
+                break
+            assert time.monotonic() < deadline, jobs
+            time.sleep(0.05)
+        owner, waiter = leases["held"], leases["waiting"]
+        first, second = (paths[jobs[jid]["visit"]] for jid in (owner, waiter))
+        [pending] = jobs[waiter]["device_leases"]
+        assert pending["devices"] == "exclusive:remote:phone-a"
+        assert f"held by phones/{owner}/" in pending["waiting_for"]
+        assert pending["elapsed_seconds"] >= 0
+        assert not (second / "acquired").exists()
+        (first / "release").touch()
+        while not ((first / "analyzing").exists() and (second / "acquired").exists()):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        jobs = rpc("status")["jobs"]
+        assert jobs[owner]["status"] == "running"
+        assert jobs[owner]["device_leases"] == []
+        assert jobs[waiter]["device_leases"][0]["state"] == "held"
+        (second / "release").touch()
+        for path in paths.values():
+            (path / "finish").touch()
+        while (state := rpc("status"))["run"]["status"] == "running":
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert state["run"]["status"] == "done"
+        assert all("device_leases" not in job for job in state["jobs"].values())
+    finally:
+        for path in paths.values():
+            (path / "release").touch()
+            (path / "finish").touch()
+        call.close()
 
 
 def test_graph_browser_preserves_prompt_and_pending_action(

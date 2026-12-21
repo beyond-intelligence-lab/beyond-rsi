@@ -268,6 +268,7 @@ def _summary(state: Row) -> str:
             "agent",
             "chat",
             "devices",
+            "device_leases",
             "outcome",
             "reason",
             "checkpoint",
@@ -299,7 +300,7 @@ def _summary(state: Row) -> str:
         out[key] = {
             i: {k: str(r[k])[:250] for k in keys if k in r}
             for i, r in rows.items()
-            if i in recent or i in outstanding
+            if i in recent or i in outstanding or r.get("device_leases")
         }
     return json.dumps(out, ensure_ascii=False)
 
@@ -1142,19 +1143,40 @@ class Keyboard:
     def browse(self, terminal: Terminal, state: Row) -> None:
         browser = graph_map.Browser(state)
         keys = InputLine()
+        refresh_at = time.monotonic() + 2
         with terminal.console.screen() as screen:
             while True:
                 size = terminal.console.size
                 screen.update(browser.frame(terminal.console))
                 key = self.read(0.5, keys)
-                while key in {"idle", "edit"} and size == terminal.console.size:
+                while (
+                    key in {"idle", "edit"}
+                    and size == terminal.console.size
+                    and time.monotonic() < refresh_at
+                ):
                     key = self.read(0.5, keys)
-                if key == "r":
-                    state = self.console.rpc("status")
-                    terminal.update(state)
-                    browser.refresh(state)
-                elif not browser.navigate(key):
+                if not browser.navigate(key):
                     return
+                if key == "r" or time.monotonic() >= refresh_at:
+                    live = state["run"].get("status") in {
+                        "running",
+                        "draining",
+                        "finalizing",
+                    }
+                    if (
+                        key == "r"
+                        or live
+                        or any(
+                            job["status"] == "running" for job in state["jobs"].values()
+                        )
+                        or self.console.rpc("history", since=state["revision"])[
+                            "events"
+                        ]
+                    ):
+                        state = self.console.rpc("status")
+                        terminal.update(state)
+                        browser.refresh(state)
+                    refresh_at = time.monotonic() + 2
 
     def read(self, timeout: float, navigation: InputLine | None = None) -> str:
         if not self.buffer and not select.select([self.fd], [], [], timeout)[0]:

@@ -38,7 +38,6 @@ def _execute(call: Call, client: Client, token: str) -> int:
     if not call.argv:
         raise Unread("Expected a foreground command after --.")
     context = client.graphs.device(token, "acquire", devices=call.devices)
-    code = None
     try:
         env = os.environ.copy()
         env.pop("HMZ_DEVICE_TOKEN", None)
@@ -62,10 +61,13 @@ def _execute(call: Call, client: Client, token: str) -> int:
         except OSError as error:
             raise Refused(str(error)) from error
         code = status if status >= 0 else 128 - status
-        call.answers({"devices": context["devices"], "exit_code": code})
-        return code
-    finally:
+    except BaseException:
+        client.graphs.device(token, "release")
+        raise
+    else:
         client.graphs.device(token, "release", exit_code=code)
+    call.answers({"devices": context["devices"], "exit_code": code})
+    return code
 
 
 COMMANDS = (
