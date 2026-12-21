@@ -1,203 +1,65 @@
 # Beyond-RSI
 
-Beyond-RSI lets you run branching experiments in a Git repository, compare
-results, and publish verified changes.
+Beyond-RSI lets you explore several ways to improve a Git project, compare
+the evidence, and choose which change becomes the next baseline.
 
-In the `beyond` console, you set a goal with **A**, the agent you talk to.
-**B**, the background conductor, explores paths toward that goal and assigns
-work to agents in separate Git worktrees. Each experiment is a *visit* in
-the research graph. A separate verifier checks a frozen commit, so you can
-trace a result back to the code that produced it.
-
-Use [`beyond`](prot/cli/beyond.1.scd) for interactive research or
-[`hmz graph`](prot/cli/hmz-graph.1.scd) to script individual steps.
+You talk to **Agent A** in the `beyond` console. A explains the research
+graph and proposes actions for you to confirm. **Agent B** coordinates
+experiments in the background. Workers try changes in separate Git
+worktrees, and independent verifiers check frozen copies of the code.
 
 ## Install
 
-From the root of this checkout, use [uv](https://docs.astral.sh/uv/) to
-set up Python 3.13+ and [Rust](https://rustup.rs/) to build CogAnchor.
-You also need Git, a C compiler, Perl, Make, and on Linux, bubblewrap 0.5+.
+For a source checkout, install Git, [uv](https://docs.astral.sh/uv/),
+[Rust](https://rustup.rs/), a C compiler, Perl and Make. On Linux, install
+bubblewrap 0.5 or later. From the checkout root, use uv to sync the Python
+3.13+ environment with all extras, build the CogAnchor package with Cargo,
+and put the virtual environment and Cargo build output on your `PATH`.
+
+Make sure the default agent (`copilot-rsi/gpt-6.1-sol`) is configured and
+signed in. Check that the local service and read-only sandbox can start:
 
 ```sh
-uv sync --all-extras
-cargo build -p coganchor
-source .venv/bin/activate
-export PATH="$PWD/target/debug:$PATH"
 beyond doctor
 ```
 
-For the default agent (`copilot-rsi/gpt-6.1-sol`), sign in to GitHub Copilot
-CLI and add this entry to `~/.config/hmz/settings.toml`:
-
-```toml
-[clis.copilot-rsi]
-command = ["copilot", "--acp"]
-```
+This check does not open a workspace, call a model or test sign-in.
 
 ## Usage
 
-### Open a research workspace
+### Start with a goal
 
-Run `beyond` at a committed Git root or in an empty directory to talk to A.
-Use `beyond "your first task"` to start with a message, or
-`beyond --repo ./project --workspace ./experiment` to choose a workspace.
-The default is one workspace per repository under HMZ local state. An
-explicit workspace stores only `.beyond.json`; graph history and sessions
-stay in HMZ. Reopen with `beyond --workspace ./experiment`, `beyond --resume`
-(last opened), or `beyond --resume GRAPH` (including existing HMZ graphs).
-In an interactive terminal, reopening shows up to eight recent exchanges
-with A from the foreground chat, when available. It does not call the
-model to reconstruct history, restore confirmations, unpause research or
-replay tasks. Use `/quit` to leave.
+Open a terminal at the root of a Git repository with at least one commit,
+or in an empty directory for a new project. Experiments start from
+committed code, so commit any changes you want included in the baseline.
 
-In an interactive terminal A previews streamed text when available, then
-renders the final reply as Markdown. The prompt shows B's state, running
-jobs and context usage when reported. Press **Ctrl+T** at the prompt to
-toggle the last eight tool titles without submitting your input. Use **Up**
-and **Down** to browse up to eight nonempty inputs, including your messages
-from the restored conversation. New submissions replace the oldest entries.
-Down past the newest entry restores your unfinished draft and cursor.
-**Left** and **Right** move across characters and line breaks, including
-while A replies. Typing and pasting insert at the cursor; Backspace
-removes the character to its left and **Delete** removes the one to its right. **Ctrl+J**
-inserts a newline. **Shift+Enter** also works if the terminal sends a
-distinct key sequence. Terminals supporting bracketed paste keep a
-multiline paste in one editable draft, including while A replies.
-Press **Enter** to send the entire draft. **Esc** stops just A's foreground turn, keeping the chat
-and draft. **Enter** with a nonempty line interrupts A and submits the
-new input. Interrupted replies cannot arm a confirmation. **Ctrl+C** exits
-the console. Neither shortcut stops B or its workers.
-Proposed writes always stay visible and require
-explicit confirmation. Piped and JSON output omit the temporary frames.
+```sh
+beyond
+```
 
-Run `beyond doctor` to check the local daemon and launch a read-only sandbox
-without invoking a model or opening a workspace. On Linux, new controllers
-prefer a compatible `bwrap` (bubblewrap 0.5+) in the Python environment's
-`bin` directory. Otherwise they use system discovery. If the probe reports
-an old version, install a compatible bubblewrap and let existing controllers
-exit when idle before retrying. This probe does not test Copilot sign-in.
+Tell A what to improve, what must stay true, and when to stop. For example:
 
-### Guide exploration
+> Reduce median inference latency below 8 ms without changing the output.
+> First measure the baseline. Then propose two approaches and wait for me
+> to choose. Use at most 12 planning decisions. Don't publish anything.
 
-Open `hmz graph console GRAPH` for an existing local graph (default agent
-`copilot-rsi/gpt-6.1-sol`, override with `--agent`). The terminal status
-line shows A's configured model and reasoning effort (`default` if unspecified),
-and B's when active and different. Ask A about the graph
-or tell it to guide B. The console shows proposed actions in order with
-their scope, arguments and planning limits. Type `y`, `yes`, `是` or `确认`
-to execute, or `n`, `no`, `否` or `取消` to cancel. Case and surrounding
-whitespace are ignored. A typo or blank line keeps the plan pending.
-For machine-readable output use `hmz graph console GRAPH --json`.
-Console proposals default to **100 decisions** unless you specify a
-budget (for example, `explore for 300 steps`) or request continuous exploration.
-Check the limits shown before confirming. B can finish earlier. If B
-stops before you confirm guidance, starting a new exploration requires
-fresh confirmation. The console keeps the latest 20 errors, including
-the original error text, in `errors` in
-`${XDG_STATE_HOME:-$HOME/.local/state}/hmz/console/GRAPH.json`.
-During exploration, B can wait for a decision without polling the model.
-Malformed plans receive corrective feedback without copying the bad action
-back into the next state summary. After two consecutive invalid plans, B
-retries in a fresh session with the same goal, guidance and remaining budget.
-Wrapped empty `wait` and `done` responses
-are recognized. A blocked stop (`{"op":"done","params":{"blocked":"reason"}}`)
-ends as failed with its reason, not as successful completion. The dispatcher
-never guesses write parameters from free text. After five consecutive invalid
-plans, B stops planning and reports why immediately. While existing jobs
-drain, `status` shows `draining`, the reason and the intended final status.
-Resolve decisions and resume paused work as needed. Guidance and a new
-exploration must wait until the current run ends.
-Check `/graph` for the reason and `/pending` for decisions.
-Ask A to show the graph, list pending decisions or compare visits. For
-the same views without a model call, enter `/graph`, `/pending` or
-`/compare V1 V2`. `/help` lists the controls. You can inspect these views
-while a write plan awaits confirmation.
-In an interactive terminal, `/graph` shows B's step budget, pending reviews
-and the research tree. Each visit separates code provenance and recent jobs
-from outgoing paths. Failed assignments appear even if no job started.
-With `user` or `b-first`, path proposals from B and workers appear as review cards on
-opening and when the console becomes idle. Their IDs stay beside the
-prompt until selected or rejected, even after a progress report.
-The prompt also tracks unanswered questions, graph and branch pauses,
-queued or interrupted tasks and stopped explorations. `/pending` shows
-the same severity labels as the notification cards: `STATUS` for automatic
-queueing and progress, `WARNING` for decisions, pauses or blocked experiments,
-and `ERROR` for failures and interruptions. Each notice says
-who can act: answer user questions, retry B's decisions with `resolve`,
-or resume the paused scope. Approving a path does not lift a pause.
-Redirected output stays compact.
+You can also include the first message when you open the console:
 
-### Compare experiments
+```sh
+beyond "Show me the current research graph and explain what is blocked."
+```
 
-`/research` shows self-reported metrics, evidence, hypotheses and compressed
-storage. A worker may return `HMZ_RESULT:` followed by JSON matching
-`prot/daemon/schemas/research-result.schema.json`. At most four proposals
-per job become deferred edges. In `b-only` (default), the exploration
-conductor selects, defers or rejects proposals with a recorded reason,
-including its own proposals. It cannot override a human decision.
-Every proposal along a path must be selected before traversal. Other
-policies require human selection, even for paths previously selected by B.
-Use `hmz graph archive GRAPH VISIT` on an idle completed visit to verify
-and save a binary patch before releasing its worktree; `hmz graph restore
-GRAPH VISIT` restores Git file content, not staging or timestamps. Remove
-ignored build products yourself first. The 64 MiB quota covers distinct
-compressed patches only, not repository objects, checkouts or graph history.
-
-To branch from an unpublished candidate, use e.g. `hmz graph visit demo
-fusion "Fuse transforms" --via E2 --from-job J3`. The selected edge must
-target `fusion`; the job must be a completed verification in this graph.
-Even rejected candidates can seed experiments. Omitting `--from-job` uses
-the shared tip. Children start unverified. Publishing requires a fresh
-verification and a fast-forward from the unchanged shared tip.
-
-A verification session that actually measured the candidate can append
-`HMZ_MEASURE: {"protocol":"FP32 v1 median ms","evidence":"trace #7","metrics":{"median_ms":12.5}}`
-on its own line. `/research` shows the source job and
-measurement; `/compare V2 V3` pairs common metrics only on matching protocols
-and known matching environment fingerprints for current verified commits.
-Device allocations must match. For `on-demand`, all commands in a job
-must resolve to one allocation, not just the same request string.
-These remain session reports, not independent proof of the underlying data.
-
-### Track usage and resume conversations
-
-After five idle seconds the terminal reports human questions, failures,
-then progress. `/usage` shows graph totals, roles, visits, exploration runs
-and the latest budget. Cached input is a share of input tokens, not extra
-tokens. Native session totals, context and fallback estimates are separate.
-The footer refreshes reported AI credits (AIC) in the background. Only local
-Copilot sessions registered to this graph count, once each. Partial billing
-is a subtotal, not a quota; unavailable billing is not zero. Shared planner
-sessions that cannot be attributed to one run appear under `shared`.
-Copilot and Codex keep separate A chats
-and a planning chat per graph and agent. Their own harness settings govern
-auto-compaction, even without counters. `/compact` requests native foreground
-compaction. Other agents use local excerpts at 8192 estimated retained tokens.
-`/quit` leaves B running. Local memory and pending notices survive exit.
-
-### Configure a graph
-
-Use `hmz graph` on a machine with Git and CogAnchor. Each visit has a detached
-worktree. Work and verification use separate chats; verification reads a frozen
-commit, not the worker's live directory. The graph branch shares code, `docs/`
-and `tools/` across subsequent visits. Only committed input is used.
-
-Before the first job, pin a local profile with e.g.
-`hmz graph configure demo --cuda /usr/local/cuda-12.4 --gpu 0 --vram 8192 --cpu 4 --ram 8192`.
-The daemon resolves the GPU to its UUID, disables TF32 for CUDA jobs,
-checks the toolchain fingerprint and reserves capacity for both work and
-verification. `--python /absolute/venv` selects a Python environment.
-Reservations coordinate configured jobs on this daemon, not external processes.
-Configured jobs receive the visit baseline's `prompts/work.md` or
-`prompts/verify.md`, `docs/memory.md` (each at most 8192 bytes), and the
-first 64 tracked tool names. Review and publish edits before new visits use them.
+**Review the plan before confirming.** A shows the proposed changes, their
+scope and any planning limits. Reply `yes` to approve or `no` to cancel.
+If the plan is wrong, cancel it and describe what to change. Approval
+lets B carry out the agreed exploration without asking about every job.
+The default exploration budget is 100 planning decisions, not 100 experiments.
 
 ### How a research graph grows
 
-Suppose the goal is to cut median latency below 8 ms without changing the
-output. The numbers below are illustrative. Solid arrows between visits
-show selected paths. The dotted arrow marks a proposal with no worktree
-or measurements yet.
+A *visit* is one experiment. A *path* is an idea for what to try next.
+In this example, solid arrows between visits show paths that were tried.
+The dotted path is still just an idea. The timings are illustrative.
 
 ```mermaid
 flowchart TD
@@ -206,266 +68,132 @@ flowchart TD
     V1 -->|E2: Change layout| V3["V3: New layout<br/>Rejected: output mismatch"]
     V1 -.->|E3: Try batching| P["Deferred proposal<br/>No visit yet"]
     V2 -->|E4: Tune tile size| V4["V4: Tuned fusion<br/>7.6 ms, verified"]
-    V4 -->|Manual publish| T["New shared tip"]
+    V4 -->|Manual publish| T["New shared baseline"]
 ```
 
-1. **Establish the baseline.** Verify V1 and publish it to the local graph
-   branch. Keep the inputs, correctness check, timing protocol and GPU fixed.
-2. **Explore alternatives.** Select E1 and E2 and create V2 and V3 from
-   the same published baseline. They can run independently. Defer E3 until
-   you know whether batching is worth exploring. Under `b-only`, B can
-   select proposals; human decisions take precedence.
-3. **Extend the promising candidate.** V3 fails correctness. V2 passes but
-   misses the latency target. Select E4 and start V4 from V2's unpublished
-   code. If `J6` verified V2 and E4 targets `tiling`, use:
+Here is how to guide that exploration through A. Use the visit and job
+IDs from your own graph.
 
-   ```sh
-   hmz graph visit demo tiling "Tune tile size" --via E4 --from-job J6
-   ```
+**1. Establish a baseline.** Decide how to measure success before branching.
 
-   `--via` records **why** the experiment exists. `--from-job` chooses
-   **which code** it starts from. Without it, V4 would start from V1, the
-   shared tip, not V2. V4 inherits neither the verdict nor the measurements.
-4. **Verify and publish.** Check V4 independently and compare it with V1
-   using `/compare V1 V4`. If the shared tip is unchanged and can fast-forward
-   to V4, `hmz graph publish demo V4` makes V4 the baseline for the next round.
+> Have B verify the baseline on GPU 0. Record the inputs, reference outputs,
+> warm-up procedure and median latency. Show me the evidence before we branch.
 
-### Work locks and device leases
+Once the baseline is verified, ask A to publish V1 as the local baseline
+and confirm the plan.
 
-Two workers can safely edit different worktrees yet still interfere with
-each other's GPU measurements. Choose the two controls independently:
+**2. Explore alternatives in parallel.** Paths can stay open without
+consuming resources.
 
-| Control | Scope | When to use it |
+> Try kernel fusion and a new memory layout independently from V1. Keep
+> batching for later. Use the same inputs and GPU as the baseline. Reject
+> any candidate that changes the output, even if it runs faster.
+
+**3. Build on an unpublished result.** A path explains why an experiment
+exists, but does not by itself select the starting code. New visits start
+from the published baseline by default.
+
+> V2 passed but missed the target. Have B start the tiling experiment from
+> the exact candidate verified in V2, not from V1. Show me which commit it
+> used. Leave V3 aside and verify the new candidate independently.
+
+**4. Compare and publish.** V4 needs its own evidence. A worker finishing
+does not mean the experiment passed.
+
+> Compare V4 with V1. Check that the inputs, measurement procedure and
+> device match. Show the correctness result and latency for each, and
+> flag anything that makes the comparison unreliable.
+
+If the measurements are comparable, 10.0 ms to 7.6 ms is a **24% reduction**
+in median latency. To make V4 the starting point for future experiments:
+
+> Publish V4 as the new baseline. If the shared baseline has moved, stop
+> and tell me what changed instead.
+
+Publishing advances the local research branch, not a remote repository.
+If another visit has already advanced the branch, ask B through A to
+repeat the change on the new baseline and verify it again.
+
+### How locks keep experiments independent
+
+Tell A **what can overlap and what must run alone**. For the two branches
+above, you could say:
+
+> Build V2 and V3 in parallel. Serialize edits to the same files within
+> each visit. Let both branches share GPU 0 for correctness checks, but
+> reserve the entire GPU exclusively for each timing run. Release it while
+> building or analyzing results.
+
+**Work locks protect edits.** Workers in the same visit share a worktree.
+B can give conflicting edits the same lock name. Only one worker in the
+graph can hold that name at a time. Workers editing disjoint files or
+separate worktrees can proceed independently. A work lock reserves no GPU.
+
+**Device leases coordinate hardware.** A shared lease lets compatible jobs
+use the same device. An exclusive lease excludes other participating jobs
+on that device, including its subresources. An on-demand lease lasts only
+for the command that needs the device. None of these leases protects files.
+
+| Phase | V2: Fusion | V3: New layout |
 | --- | --- | --- |
-| `--lock V2` | Same resource name anywhere in one graph | Use the same name for overlapping edits. While one worker holds it, the graph refuses another `work` request with that name. |
-| `--devices none` | One job | Build or edit without reserving a device. CUDA is hidden. |
-| `--devices shared:gpu:0` | GPU 0 across graphs on the same daemon | Run compatible correctness checks concurrently. |
-| `--devices exclusive:gpu:0` | GPU 0 and all its subpaths on that daemon | Measure latency or profile without other participating jobs on that GPU. |
-| `--devices on-demand` | One foreground command at a time | Acquire a lease with `hmz device run` and release it when the command exits. |
+| Build | Edit and build without a GPU | Build independently without a GPU |
+| Check outputs | Share GPU 0 | Share GPU 0 |
+| V2 requests timing | Wait for V3 to release GPU 0 | Finish the check and report the mismatch |
+| Measure | Use GPU 0 exclusively | Skip timing because correctness failed |
 
-For example, B can schedule the two branches above as follows, assuming
-enough CPU and memory. Each column is a phase, not a fixed time interval.
+An exclusive request waiting in B's queue keeps its place ahead of later
+conflicting requests. Work on other devices can continue. Leases only
+coordinate jobs using the same local service, not unrelated processes.
 
-| Visit | Prepare | Check outputs | Measure latency |
-| --- | --- | --- | --- |
-| V2 | Build with `--lock V2` and `--devices none` | Share GPU 0 with V3 | Verify on GPU 0 exclusively |
-| V3 | Build with `--lock V3` and `--devices none` | Share GPU 0 with V2 | Skip timing after the mismatch |
+> What's holding GPU 0? Show me which experiments are waiting and which
+> CPU-only tasks can continue without affecting the benchmark.
 
-If V2 requests exclusive access while V3 is still checking outputs, B's
-queue waits for the last shared holder to release GPU 0. A direct
-`hmz graph verify` request instead fails on conflict. Work on GPU 1 can
-continue. A work lock alone never reserves a GPU, and a device lease
-does not protect files.
+### Steer an active run
 
-#### Device scheduling examples
+| Goal | What to say to A |
+| --- | --- |
+| Check progress | "Show the research graph. Which visits are verified, blocked or still running?" |
+| Change direction | "Have B prioritize memory use on V2. Keep the original correctness checks." |
+| Review decisions | "List the pending proposals and explain what evidence supports each one." |
+| Answer a question | "For Q1, use FP32. Keep all other measurement settings unchanged." |
+| Pause one branch | "Pause V3. Let the other branches continue." |
+| Resume a branch | "Resume V3 and tell me whether anything still blocks it." |
+| Investigate failure | "Explain why V3 failed. Separate setup errors from incorrect results and suggest the smallest retry." |
+| Stop exploration | "Stop this exploration and summarize completed work, unfinished jobs and the last checkpoint." |
 
-B receives device scheduling instructions on each exploration turn. See
-the [device-locks skill](.claude/skills/device-locks/SKILL.md) for action
-templates. By default `work` and `verify` hold `--devices` for one job.
-Split preparation, correctness and timing across jobs, or use `on-demand`
-to release a device between commands in the same job:
+Pausing prevents new work from starting in the paused scope. Stopping
+cancels queued work but lets started jobs finish. If B has already stopped,
+ask A to start a new exploration from the last checkpoint and review the
+new plan.
 
-```sh
-# New graph, before any jobs. Existing single-GPU profiles still work.
-agent=copilot-rsi/gpt-6.1-sol
-hmz graph configure demo --gpu 0,1 --cpu 4 --ram 8192
-hmz graph work demo V1 "$agent" "Build only" --devices none --lock V1
-hmz graph work demo V1 "$agent" "Check accuracy" --devices shared:gpu:0
-hmz graph work demo V2 "$agent" "Smoke test" --devices shared:gpu:0
-hmz graph verify demo V1 "$agent" "Measure latency" --devices exclusive:gpu:0
-hmz graph work demo V2 "$agent" "Test core 2" --devices exclusive:xpu:npu0/core/2
-hmz graph work demo V2 "$agent" "ADB smoke test" --devices shared:remote:phone-a
-hmz graph verify demo V2 "$agent" "HTTP benchmark" --devices exclusive:remote:phone-a
-hmz graph work demo V3 "$agent" "Build, check, measure and analyze" --devices on-demand
-```
+### Leave and return
 
-Inside that last job, run foreground commands (no background children):
+Each repository gets a workspace by default. To keep a separate experiment
+for the same project, choose a workspace when opening it:
 
 ```sh
-hmz device status
-hmz device run --devices shared:gpu:any -- ./accuracy
-hmz device run --devices exclusive:gpu:0 -- ./benchmark
+beyond --repo ./project --workspace ./experiment
 ```
 
-`gpu:any` as the sole request selects one eligible GPU from the graph
-profile, preferring fewer holders. Pin the same UUID for comparisons.
-`on-demand` hides CUDA outside commands. An existing job lease is reused,
-never upgraded. Commands can narrow a lease to a subpath. Within a fixed
-job, `gpu:any` balances across eligible whole GPUs in that grant only.
-Conflicting commands wait for each other. `HMZ_DEVICE_CONTEXT` provides
-graph, job, devices and gpu_allowlist as JSON. B defaults to approving
-experiments within the authorized scope. Daemon leases are the only internal
-device coordination mechanism. Honor explicit, traceable site restrictions
-that apply, but require no additional clearance or proof of non-interference
-otherwise. This does not approve a result or authorize publication.
-The daemon records the resolved leases and
-command exit codes on job settlement, not command arguments or credentials.
-
-`worked` means the worker returned, not that an experiment succeeded.
-In `HMZ_RESULT`, use `outcome` = `success`, `negative`, `partial` or
-`blocked`. The last two require a `reason` and `checkpoint`. B should
-repair the prerequisite or move on instead of repeating the same task.
-See `/pending` for current blockers and `/research` for reported outcomes;
-legacy reports without an outcome are unknown, not evidence of success.
-
-Use the same whole-machine alias for ADB, HTTP and SSH. No connection is
-opened by a lease. Local subpaths coordinate jobs but do not bind hardware.
-Specify multiple leases separated by commas for atomic admission. Direct
-calls refuse conflicts; B's queue waits in order among conflicting requests.
-`/pending` shows leases and blockers. Other devices can proceed. `none`
-hides CUDA. With configured GPUs, B must specify `devices` on every
-exploration job. Manual calls default to `auto`: all configured GPUs
-exclusive, or unmanaged without a profile. A queued exclusive request
-keeps its place ahead of later readers during temporary capacity pressure.
-Only jobs using the same daemon participate. They need no additional
-lock file between visits; external device users need separate coordination.
-
-### Example graph
+Press **Ctrl+C** to leave the console. This does not stop B. To reopen
+the most recent workspace:
 
 ```sh
-repo=$(mktemp -d)
-graph=demo-$$
-agent=copilot-rsi/gpt-6.1-sol
-hmz graph init "$graph" "$repo"
-hmz graph visit "$graph" baseline "Add an addition example"
-hmz graph work "$graph" V1 "$agent" "Write tools/add.py printing 2+3 and document it in docs/result.md"
-hmz graph verify "$graph" V1 "$agent" "Independently check that the script prints 5 and the docs agree"
-# Check for status verified before publishing.
-hmz graph publish "$graph" V1
-git -C "$repo" ls-tree -r "hmz/$graph"
-hmz graph edge "$graph" V1 extend "Try a second example" selected
-hmz graph visit "$graph" extend "Extend the verified example" --via E1
-hmz graph show "$graph"
-hmz graph history "$graph"
+beyond --resume
 ```
 
-### Verify and recover results
-
-The ACP adapter excludes Copilot's untagged connector startup notice from
-the reply. Progress text may precede or follow a standalone `PASS <commit>`
-or an `HMZ_` record. Use one unquoted, top-level marker outside code;
-the JSON payload may span lines or follow the marker in a JSON fence.
-Verification requires the exact candidate ID and rejects duplicate or
-conflicting verdicts. Quoted examples and inline or fenced code are not
-verdicts. A heading or emphasized `FAIL` vetoes acceptance; formatted
-`PASS` cannot grant it. Supply only one JSON object per marker.
-If a job reply fails parsing or validation, `hmz graph history` retains
-the original reply and the specific error together. A stopped turn or a
-final standalone `Info: Operation cancelled by user` fails the job even
-after a partial `PASS`, report or question. `/reconcile` flags historical
-cancellations for inspection only. Check the worktree before resuming.
-The daemon and each runner load chat record modules before handling
-concurrent requests. Only a module-lock deadlock during that import gets
-one retry. `/pending` distinguishes a failed job without a recorded
-chat from an experiment that ran and failed.
-The next job on a failed visit receives a bounded failure summary and
-partial reply for inspection, not acceptance, along with the previous
-assignment and latest checkpoint when available. Name prior jobs in a task
-to supply their recorded replies directly from this graph, without running a
-nested daemon client. Workers, verifiers and B decisions receive up to eight
-referenced jobs (8192 characters per reply, 24576 total for direct references).
-Nearby job excerpts and failure error summaries retain up to 2000 characters each.
-Truncation is explicit; failed turns provide inspection-only partial replies.
-Agents can read the same
-graph's repository, docs, tools, and evidence across visit and verification
-checkouts. Other checkouts can change; verify against the assigned snapshot.
-Workers edit only their own checkout. Use graph records supplied by the
-daemon rather than scanning unrelated sessions or protected stores. Verifiers run
-read-only checks in memory and return their report in the reply. If a
-script must be saved, create it in a work job before verification.
-
-On startup, `beyond` and `hmz graph console` check recorded replies for
-missed results without changing the graph. Use `/reconcile` to inspect
-them, then `/reconcile J4` (substitute the job ID) and confirm separately
-with `y`, or cancel with `n`. Each confirmation appends one correction;
-if the graph changed, preview again. Recovered proposals follow the same
-selection policy. Only the latest verification on a live, unpublished visit can
-be corrected for the same candidate. Stale or conflicting results are for
-inspection only. Recovery never runs an agent, publishes or restarts B.
-
-### Run and steer exploration
-
-`hmz graph observe "$graph" "$agent" "What is blocked?"` gives A the current
-summary. `hmz graph direct "$graph" "$agent" "Verify V1 and check the result is 5" --allow verify`
-lets B launch a separate verifier instead of calling `graph verify` yourself.
-Without `--allow` the conductor only replies. Continue either conversation
-with `--chat CHAT` to refresh the summary on each turn.
-`hmz graph observe "$graph" "$agent" "Report changes" --watch` checks for
-changes every two seconds and calls the observer only on a new revision.
-`hmz graph run "$graph" "$agent" "Improve the baseline" --steps 6`
-authorizes up to six conductor turns, including verified publication.
-Require published prerequisites with `visit ... --after V1,V2`.
-
-For asynchronous exploration use the local daemon instead of `run`:
+To return to a specific workspace or a named graph, use either form:
 
 ```sh
-hmz graph explore "$graph" "$agent" "Propose two paths from V1, then wait for my choice" --steps 12
-hmz graph status "$graph" --json
-hmz graph decide "$graph" E1 selected "Try this path first"
-hmz graph steer "$graph" "Follow E1, measure the result, verify and finish"
+beyond --workspace ./experiment
+beyond --resume GRAPH
 ```
 
-Use actual edge IDs from `status`. `explore` returns immediately. Only the
-conductor and observer are specialized; queued jobs use the same agent spec
-in fresh sessions. New explorations count decisions, including invalid plans.
-Waiting and superseded plans consume no steps. Waiting suspends B until a
-relevant event or deadline; actual model calls still cost tokens. Historical
-runs keep their original turn counts.
+Reopening does not replay tasks, restore pending confirmations or unpause
+research. Start by asking:
 
-```sh
-hmz graph explore "$graph" "$agent" "Continue from recorded checkpoints" --continuous --max-seconds 7200 --max-tokens 500000
-hmz graph status "$graph"
-hmz graph stop "$graph"
-```
-
-`--continuous` replaces `--steps` and removes only the decision limit.
-B can finish, report a blocker or trip the invalid-plan safeguard.
-The optional elapsed-time and reported-token budgets are independent.
-Time includes pauses. Tokens include B, decisions, workers and verifiers
-in this run, not A. If the provider cannot report usage, a requested token
-budget stops dispatch with an error. All three limits stop new assignments
-but let queued and running jobs finish. Resume paused branches if needed.
-During `finalizing`, B has up to three additional calls to review the results,
-decide existing proposals under the current policy and record a summary and
-checkpoint. New work, verification, visits and edges are refused with budget
-feedback. Check `/graph` or `hmz graph status` for the handoff.
-These are soft caps: already issued work and finalization can exceed the
-time and token limits. Finalization tokens count toward reported usage,
-not decision steps. `stop` cancels queued work and skips further finalization;
-started jobs still finish. Use `pause` for a reversible hold.
-
-`pause GRAPH --visit V2` holds that branch without interrupting open turns;
-`resume GRAPH --visit V2` releases it. `status` needs no model. A stopped
-daemon leaves interrupted runs for inspection, not automatic replay.
-Publication is manual: check `verified` and use `hmz graph publish GRAPH VISIT`.
-
-### Handle decisions and interruptions
-
-Workers and verifiers can reply `HMZ_ASK: ...` to release resources and
-request a decision. For `HMZ_ASK:` and `HMZ_ANSWER:`, all remaining lines
-belong to the question or decision, including any qualifications.
-`hmz graph feedback "$graph" b-only --conductor "$agent"`
-keeps decisions autonomous (default). Simple permission requests are granted
-locally within existing permissions. For choices and open questions, B uses
-related results and verification evidence to decide. If it fails, abstains or
-defers to a human, the next job is instructed to choose independently and
-check missing evidence. Answering a worker question never selects an edge or publishes a commit.
-`b-first` escalates abstentions to the user, and `user` goes straight to the user.
-Use `hmz graph questions "$graph"`, `hmz graph resolve "$graph" Q1` to resolve
-an old blocked B question without restarting exploration, or `hmz graph answer "$graph" Q1 "Use FP32"`
-for a user question. `ABSTAIN` with an explanation is still an abstention,
-even after `HMZ_ANSWER:`. Fallback and escalated decisions retain the original
-answer and error in graph history. Decisions are included in subsequent jobs on that visit.
-After a verifier asks, repeat `verify` to check the same frozen commit,
-even if the original worktree has changed.
-`hmz graph recover "$graph" J1` marks a stopped orphan failed without
-replaying side effects. Copilot ACP can use `GITHUB_COPILOT_TOKEN` exported
-in the daemon's startup environment when `COPILOT_GITHUB_TOKEN` is absent.
-`hmz graph pause` blocks new work; use `hmz chat stop CHAT` for a running
-turn. Concurrent workers in a visit must edit disjoint files or use the same
-`--lock NAME` (busy requests are refused). Keep `hmz/GRAPH` unchecked out.
-If another visit has published, start a fresh visit and reverify against
-the new base. Worktrees and events are retained locally.
+> What changed since I left? Summarize new evidence, outstanding decisions
+> and remaining budget. Don't start new work yet.
 
 ## Contributing
 
