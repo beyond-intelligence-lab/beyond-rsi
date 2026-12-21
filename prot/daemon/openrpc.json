@@ -9588,9 +9588,32 @@
       "x-hmz-writes": true
     },
     {
+      "name": "graph.bind",
+      "summary": "Select or check the graph's immutable agent and return graph.show state with agent.",
+      "description": "Under graph admission, reuse the unique concrete agent in graph events and saved console sessions. If no event identifies an agent, record a bind event using the saved console agent, otherwise the supplied agent or copilot-rsi/gpt-6.1-sol. All graph operations including explore, work, verify, feedback and resolve enforce the same binding on agents and conductors. The first recorded agent or conductor also binds a graph. Require matching CLI, account, model and effort (omitted effort equals auto). Refuse unknown graphs, conflicting or mixed agents and virtual names with 400 before starting a turn. History and show remain readable.",
+      "paramStructure": "by-name",
+      "params": [
+        {"name":"graph","required":true,"schema":{"type":"string"}},
+        {"name":"agent","schema":{"type":"string"}},
+        {"name":"idem","schema":{"$ref":"#/components/schemas/Idem"}}
+      ],
+      "result":{"name":"binding","schema":{"type":"object","required":["agent"],"properties":{"agent":{"type":"string"}}}},
+      "errors":[
+        {"$ref":"#/components/errors/InvalidRequest"},
+        {"$ref":"#/components/errors/InvalidParams"},
+        {"$ref":"#/components/errors/InternalError"},
+        {"$ref":"#/components/errors/Cancelled"},
+        {"$ref":"#/components/errors/TooLarge"},
+        {"$ref":"#/components/errors/NotFound"},
+        {"$ref":"#/components/errors/Refused"}
+      ],
+      "x-hmz-reach":{"scope":"never"},
+      "x-hmz-writes":true
+    },
+    {
       "name": "graph.init",
       "summary": "Bind a repository root (absolute, absent or empty for a new one) and create local hmz/GRAPH from HEAD.",
-      "description": "Bind a repository root (absolute, absent or empty for a new one) and create local hmz/GRAPH from HEAD. Returns repo, branch, base. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start.",
+      "description": "Bind a repository root (absolute, absent or empty for a new one) and create local hmz/GRAPH from HEAD. Returns repo, branch, base and, if supplied, the immutable concrete agent as in graph.bind. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9606,6 +9629,10 @@
           "schema": {
             "type": "string"
           }
+        },
+        {
+          "name": "agent",
+          "schema": {"type":"string"}
         },
         {
           "name": "idem",

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Never, cast
 
 from hmz import atomic, places
 from hmz.daemon.api._graph_device import Commands
-from hmz.model.graph import EXPERIMENT_APPROVAL
+from hmz.model.graph import DEFAULT_AGENT, EXPERIMENT_APPROVAL, check_agent
 from hmz.rpc import Code, RpcError
 from hmz.runtime import graph_decisions
 from hmz.runtime import graph_git as git
@@ -445,6 +445,25 @@ def _incomplete(failed: str, ended: tuple[str, str] | None, notes: list[str]) ->
     )
 
 
+def _binding(history: History, events: list[Event]) -> str:
+    """Include pre-binding console chats, which did not create graph events."""
+    agents = dict.fromkeys(
+        agent
+        for event in events
+        for key in ("agent", "conductor")
+        if (agent := event["data"].get(key))
+    )
+    console = places.state() / "console" / f"{history.root.name}.json"
+    if console.exists():
+        for key in json.loads(console.read_bytes()).get("sessions", {}):
+            if key.startswith(("A:", "background:")):
+                agents[key.partition(":")[2]] = None
+    bound = next(iter(agents), "")
+    for agent in agents:
+        check_agent(agent, bound)
+    return bound
+
+
 def _resolve(history: History, question: str, *, assigned: bool = False) -> Fields:
     from hmz.sdk.client import Client
 
@@ -457,6 +476,7 @@ def _resolve(history: History, question: str, *, assigned: bool = False) -> Fiel
         q = state["questions"].get(question, {})
         if q.get("route") != "B" or key in _resolving:
             raise ValueError("Not a pending conductor question.")
+        check_agent(q["conductor"], _binding(history, events))
         goal = state["visits"][q["visit"]]["goal"]
         autonomous = q["policy"] == "b-only"
         _resolving.add(key)
@@ -586,12 +606,37 @@ def _apply(
             if events:
                 raise ValueError("Graph already exists.")
             history.log.mkdir(parents=True, exist_ok=True)
-            return history.record("init", git.initialize(params["repo"], f"hmz/{name}"))
+            if "agent" in params:
+                check_agent(params["agent"])
+            initial = git.initialize(params["repo"], f"hmz/{name}")
+            if "agent" in params:
+                initial["agent"] = params["agent"]
+            return history.record("init", initial)
         if not events:
             raise ValueError("Unknown graph.")
         if op == "history":
             return {"events": events}
         state = project(events)
+        if op == "bind":
+            bound = _binding(history, events)
+            agent = params.get("agent", bound or DEFAULT_AGENT)
+            check_agent(agent, bound)
+            if not any(
+                event["data"].get("agent") or event["data"].get("conductor")
+                for event in events
+            ):
+                # A legacy console session may be the only evidence of the model.
+                # Preserve it in the graph even if the console state is later lost.
+                agent = bound or agent
+                history.record("bind", {"agent": agent})
+                state["revision"] += 1
+            return {**state, "agent": bound or agent}
+        if op in {"explore", "work", "verify", "feedback"}:
+            bound = _binding(history, events)
+            if "agent" in params:
+                check_agent(params["agent"], bound)
+            if params.get("conductor"):
+                check_agent(params["conductor"], bound or params.get("agent", ""))
         if op == "reconciliation":
             return {
                 "revision": state["revision"],
@@ -1525,6 +1570,7 @@ METHODS: dict[str, Handler] = {
         "steer",
         "decide",
         "init",
+        "bind",
         "feedback",
         "questions",
         "answer",

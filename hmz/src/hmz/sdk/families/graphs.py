@@ -24,6 +24,7 @@ class Graphs(Family):
             "steer",
             "decide",
             "init",
+            "bind",
             "feedback",
             "questions",
             "answer",

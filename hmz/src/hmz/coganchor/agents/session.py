@@ -911,6 +911,11 @@ class SessionBase(ABC):
         """
         self._meter.spend(usage, turn=turn)
         self._agent._meter.spend(usage, turn=turn)
+        if self._agent.backend == "codex" and usage.total and (ident := self.named):
+            from .usage import ADAPTERS
+
+            with contextlib.suppress(OSError, ValueError):
+                ADAPTERS["Codex"].record(ident, dict(usage), {}, compact=False)
         # Read where it is written, which is why a budget is worth having at all: the meter
         # moves as each request to the model comes back, so a turn that has written its
         # thousand tokens is stopped in the middle of the turn rather than after it. A

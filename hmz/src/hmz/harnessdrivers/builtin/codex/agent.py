@@ -81,10 +81,12 @@ interface, and is refused.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
 import re
+import sqlite3
 import sys
 import threading
 import weakref
@@ -92,6 +94,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from hmz.harnessdrivers.builtin.codex.profile import PROFILE
 from hmz.harnessdrivers.builtin.codex.server import (
     _KINDS,
     _AppServer,
@@ -613,6 +616,54 @@ def _target(args: str) -> dict[str, Any]:
     if len(words) == 2 and head == "commit":  # noqa: PLR2004
         return {"type": "commit", "sha": words[1]}
     return {"type": "custom", "instructions": args.strip()}
+
+
+def _restore_rollout(home: Path, virtual: Path, thread: str) -> None:
+    """Repair only a managed thread whose paginated index lost its virtual home."""
+    if not re.fullmatch(r"[\w-]+", thread) or home.resolve() != home:
+        return
+    matches = [
+        path
+        for pattern in PROFILE.logged(thread)
+        for path in home.glob(pattern)
+        if path.resolve() == path and path.is_file()
+    ]
+    if len(matches) != 1:
+        return
+    relative = matches[0].relative_to(home)
+    for database in home.glob("state_*.sqlite"):
+        if (
+            not database.is_file()
+            or database.is_symlink()
+            or database.stat().st_nlink != 1
+        ):
+            continue
+        with contextlib.closing(
+            sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)
+        ) as db:
+            row = db.execute(
+                "SELECT rollout_path FROM threads WHERE id = ?", (thread,)
+            ).fetchone()
+            if not row or not row[0]:
+                continue
+            old = Path(row[0])
+            if not old.is_absolute() or len(old.parts) <= len(relative.parts):
+                continue
+            root = old.parents[len(relative.parts) - 1]
+            if (
+                root / relative != old
+                or not re.fullmatch(r"hmz\.[a-z0-9_]{8}", root.name)
+                or not re.fullmatch(r"hmz\.[a-z0-9_]{8}", root.parent.name)
+                or root.parent.parent.name != "homes"
+                or ".." in old.parts
+                or old.exists()
+            ):
+                continue
+            with db:
+                db.execute(
+                    "UPDATE threads SET rollout_path = ? WHERE id = ? AND rollout_path = ?",
+                    (str(virtual / relative), thread, row[0]),
+                )
 
 
 class CodexSession(SessionBase):
@@ -1207,7 +1258,17 @@ class CodexSession(SessionBase):
         # A thread opened for a turn that failed is still this conversation, though no turn
         # has landed on it yet: taken again on it rather than on another -- a fork's child
         # rather than another child -- so that what that turn did is still in it.
-        if (thread := self._id or self._running.thread) is None:
+        thread = self._id or self._running.thread
+        if thread is not None and server.holds(thread, self._permitted(server)):
+            return thread
+        source = thread or self._forked_from
+        keeps = self._agent.keeps
+        if source and server.home and keeps and self._agent.kept() == keeps / "codex":
+            home = (keeps / "codex").absolute()
+            with contextlib.suppress(OSError, sqlite3.Error):
+                if not home.is_relative_to(server.home.real.resolve()):
+                    _restore_rollout(home, server.home.at, source)
+        if thread is None:
 
             def opening(settings: dict[str, Any]) -> tuple[str, dict[str, Any]]:
                 opened = {"cwd": self._workspace(), "model": self.model, **settings}
@@ -1227,12 +1288,6 @@ class CodexSession(SessionBase):
             server.holding(started, settings, self)
             self._listed = None  # a conversation opens: its skills are asked for afresh
             return started
-        if server.holds(thread, self._permitted(server)):
-            # Already open here, under exactly what this turn asks for -- which is the whole
-            # of what `holds` says, so there is nothing left to tell it. Picking a thread up
-            # reads it off the disk again, minutes of conversation read back to say what it
-            # already says, and saying it again here would change nothing but the wait.
-            return thread
 
         def resuming(settings: dict[str, Any]) -> dict[str, Any]:
             server.call("thread/resume", {"threadId": thread, **settings})

@@ -6,6 +6,7 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 
 from hmz.coganchor.agents.usage import ADAPTERS
+from hmz.model.graph import check_agent
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -67,6 +68,10 @@ def converse(
 
         prompt = GRAPH_STREAM + prompt.removeprefix("Graph console A. ")
     if chat:
+        saved = chats.get(chat)
+        check_agent(saved.agent, agent)
+        if saved.permission != "read-only":
+            raise ValueError("Graph conversations require a read-only chat.")
         turn = chats.ask(chat, prompt)
     else:
         started = chats.start(
@@ -88,7 +93,12 @@ def converse(
                     progress(str(kind), str(message.get("text") or ""))
             answer = turn.answer
     if not turn.done or turn.failed or not answer:
-        raise ValueError(turn.failed or "No answer from graph agent.")
+        raise ValueError(
+            turn.failed
+            or (turn.ended and turn.ended[1])
+            or " ".join(turn.notes)
+            or "No answer from graph agent."
+        )
     if not native(agent) and not snapshots(client, chat):
         with contextlib.suppress(ValueError, OSError):
             chats.rest(chat)

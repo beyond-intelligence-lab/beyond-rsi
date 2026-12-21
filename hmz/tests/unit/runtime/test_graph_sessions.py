@@ -7,9 +7,38 @@ import pytest
 from hmz.runtime.graph_sessions import converse, planner_turn
 
 
+def test_graph_reports_the_provider_failure_instead_of_an_empty_reply() -> None:
+    client = MagicMock()
+    turn = client.chats.follow.return_value
+    turn.done, turn.failed, turn.ended = False, "", ("failed", "ModelUnavailable")
+    turn.wait.return_value = None
+    with pytest.raises(ValueError, match="ModelUnavailable"):
+        converse(client, "/repo", "codex/unavailable", "hello")
+
+
+def test_resume_refuses_a_chat_whose_model_changed() -> None:
+    client = MagicMock()
+    client.chats.get.return_value.agent = "codex/other"
+    with pytest.raises(ValueError, match="bound to"):
+        converse(client, "/repo", "codex/original", "next", "chat")
+    client.chats.ask.assert_not_called()
+
+
+@pytest.mark.parametrize("agent", ["codex/test", "copilot-rsi/test"])
+def test_resume_refuses_a_writable_planner_chat(agent: str) -> None:
+    client = MagicMock()
+    saved = client.chats.get.return_value
+    saved.agent, saved.permission = agent, "workspace-write"
+    with pytest.raises(ValueError, match="read-only"):
+        converse(client, "/repo", agent, "next", "chat")
+    client.chats.ask.assert_not_called()
+
+
 def test_planner_replaces_the_rejected_native_session_only_after_correction() -> None:
     client = MagicMock()
     chats = client.chats
+    chats.get.return_value.agent = "copilot-rsi/test"
+    chats.get.return_value.permission = "read-only"
     chats.start.return_value.chat = "fresh"
     turn = chats.follow.return_value
     turn.done, turn.failed = True, ""
@@ -34,6 +63,8 @@ def test_planner_replaces_the_rejected_native_session_only_after_correction() ->
 
 def test_stream_reports_only_foreground_text_and_tools() -> None:
     client = MagicMock()
+    client.chats.get.return_value.agent = "copilot/test"
+    client.chats.get.return_value.permission = "read-only"
     turn = client.chats.ask.return_value
     turn.done, turn.failed, turn.answer = True, "", "final"
     turn.__iter__.return_value = [
@@ -66,6 +97,8 @@ def test_stream_reports_only_foreground_text_and_tools() -> None:
 def test_unmetered_chat_is_reused(agent: str) -> None:
     client = MagicMock()
     chats = client.chats
+    chats.get.return_value.agent = agent
+    chats.get.return_value.permission = "read-only"
     chats.start.return_value.chat = "original"
     turn = chats.follow.return_value
     turn.done, turn.failed = True, ""

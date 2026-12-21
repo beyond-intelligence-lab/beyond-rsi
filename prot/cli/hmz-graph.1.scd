@@ -64,6 +64,13 @@ hmz-graph - manage research visits and verified results
 
 # DESCRIPTION
 
+Each graph uses one concrete agent specification across console, observer,
+conductor, decisions, workers and verification. The first agent-bearing
+operation binds an unbound graph. Reuse the same CLI, account, model and
+effort (omitted effort equals auto), including for a continued chat.
+Conflicts and mixed historical agents refuse agent operations, not inspection.
+Legacy graphs inherit a unique agent from events and saved console sessions.
+
 console is a local line-oriented session with A. Natural language reads
 graph state and can propose explore, stop, steer, edge, decide, pause, resume,
 answer, resolve, archive, restore and publish. Only a separate y, yes, 是
@@ -323,7 +330,7 @@ without undoing existing visits. Both wake a waiting conductor.
 	Show help and exit.
 
 *--agent* _AGENT_
-	Console agent and default conductor (copilot-rsi/gpt-6.1-sol).
+	Graph agent. Defaults to the existing binding, otherwise copilot-rsi/gpt-6.1-sol.
 
 *--visit* _VISIT_
 	Restrict pause or resume to this visit and branches reached via its

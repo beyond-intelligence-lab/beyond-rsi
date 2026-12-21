@@ -6,9 +6,9 @@ beyond - open a local research workspace with agent A
 
 # SYNOPSIS
 
-*beyond* [*--repo* _DIR_] [*--workspace* _DIR_] [_TASK_]
+*beyond* [*--repo* _DIR_] [*--workspace* _DIR_] [*--agent* _AGENT_] [_TASK_]
 
-*beyond* *--resume* [_GRAPH_]
+*beyond* *--resume* [_GRAPH_] [*--agent* _AGENT_]
 
 *beyond doctor*
 
@@ -42,6 +42,12 @@ Exit 1 if the probe fails. A running controller may predate PATH changes.
 	Directory containing .beyond.json, created if needed. Defaults to
 	a separate local state directory per canonical repository path.
 
+*--agent* _AGENT_
+	Bind a new graph to a concrete agent (default copilot-rsi/gpt-6.1-sol).
+	All reopen paths reuse its binding as in hmz-graph(1). A conflicting
+	agent is refused before opening a chat or updating the last workspace.
+	Not available with doctor.
+
 *--resume* [_GRAPH_]
 	Open an existing local graph by name or the last graph opened by
 	beyond. Never create a graph, unpause it or replay tasks. Exclusive
@@ -71,5 +77,6 @@ live under hmz/beyond/. Graph data and sessions remain in HMZ.
 # EXAMPLES
 
 	beyond --repo ./repo --workspace ./experiment
+	beyond --agent codex/gpt-5
 	beyond --resume
 	beyond --resume strassen-rsi

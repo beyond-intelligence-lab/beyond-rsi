@@ -24,6 +24,8 @@ unit: harnessdriver
 
 filesystem:
   read:
+    - "{codex:kept-home}/state_*.sqlite*"  # only the current chat's managed copy, never the sign-in home
+    - "{codex:previous-virtual-home}/sessions/**/rollout-*.jsonl"  # existence check for this thread's stale index only
     - "{driver:root}/hmz.toml"  # [driver] object, and the stamp a driver is reloaded by
     - "{driver:root}/**"  # the driver's modules, imported
     - "{driver:site}/**"  # what it depends on, imported, and the .pth files there
@@ -64,6 +66,8 @@ filesystem:
     - ${DSH_AGENTS_HOME}/skills/**  # used by hmz's built-in dsh driver: the same, the user's, ~/.agents by default
     - ${DSH_BUNDLED_SKILL_DIR}/**  # used by hmz's built-in dsh driver: the same, bundled
   write:
+    - "{codex:kept-home}/state_*.sqlite"  # repair only this thread's missing virtual rollout path
+    - "{codex:kept-home}/state_*.sqlite-{wal,shm,journal}"
     - ${XDG_RUNTIME_DIR}/hmz/homes/hmz.*/given/**  # used by hmz's built-in devin, dsh and pi drivers: what each writes for its CLI to load, among what is given its agent's CLI in the machine directory -- devin's isolated --config file per fenced agent, dsh's runtime patch and the skills beside it, and pi's extension registering the flow's callbacks
     - ${TMPDIR}/hmz-{uid}/homes/hmz.*/given/**  # the same, where the machine directory is there
     - ${XDG_RUNTIME_DIR}/hmz/sdk/hmz.*/homes/hmz.*/given/**  # the same, in the machine directory of an SDK's private daemon
@@ -73,6 +77,7 @@ filesystem:
     - ${XDG_RUNTIME_DIR}/hmz/sdk/hmz.*/homes/hmz.*/hmz.*/**  # the same, in the machine directory of an SDK's private daemon
     - "{sdk:original-tmpdir}/hmz-{uid}/sdk/hmz.*/homes/hmz.*/hmz.*/**"
   create:
+    - "{codex:kept-home}/state_*.sqlite-{wal,shm,journal}"
     - ${XDG_RUNTIME_DIR}/hmz/homes/hmz.*/given/**  # used by hmz's built-in devin, dsh and pi drivers: the same
     - ${TMPDIR}/hmz-{uid}/homes/hmz.*/given/**
     - ${XDG_RUNTIME_DIR}/hmz/sdk/hmz.*/homes/hmz.*/given/**
@@ -83,6 +88,7 @@ filesystem:
     - "{sdk:original-tmpdir}/hmz-{uid}/sdk/hmz.*/homes/hmz.*/hmz.*/**"
     - "{harness:home}/v2/sqlite/"  # used by hmz's built-in mcode driver: where its databases are, made where the virtual home's v2 link led (the real home, or where an epic keeps its sessions) before that link is replaced, so a first turn's land there
   delete:
+    - "{codex:kept-home}/state_*.sqlite-{wal,shm,journal}"
     - ${XDG_RUNTIME_DIR}/hmz/homes/hmz.*/given/**  # used by hmz's built-in devin, dsh and pi drivers: the same, pi's and dsh's removed with their session and devin's with its agent
     - ${TMPDIR}/hmz-{uid}/homes/hmz.*/given/**
     - ${XDG_RUNTIME_DIR}/hmz/sdk/hmz.*/homes/hmz.*/given/**

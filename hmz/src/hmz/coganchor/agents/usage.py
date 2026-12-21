@@ -77,4 +77,25 @@ class CopilotUsage(UsageAdapter):
         return {"counts": counts, "last": last}
 
 
-ADAPTERS: dict[str, UsageAdapter] = {"Copilot": CopilotUsage()}
+class CodexUsage(UsageAdapter):
+    """The Codex session meter receives deltas with cache reads split out."""
+
+    name = "Codex"
+
+    def update(self, previous: Snapshot, usage: Snapshot) -> Snapshot:
+        counts = dict(previous.get("counts", {}))
+        cached = int(usage.get("cache_read", 0))
+        inputs = int(usage.get("input", 0)) + cached
+        outputs = int(usage.get("output", 0))
+        last = {
+            "inputTokens": inputs,
+            "cachedReadTokens": cached,
+            "outputTokens": outputs,
+            "totalTokens": inputs + outputs,
+        }
+        for key, value in last.items():
+            counts[key] = counts.get(key, 0) + value
+        return {"counts": counts, "last": last}
+
+
+ADAPTERS: dict[str, UsageAdapter] = {"Copilot": CopilotUsage(), "Codex": CodexUsage()}

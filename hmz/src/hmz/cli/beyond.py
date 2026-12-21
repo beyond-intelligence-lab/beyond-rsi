@@ -12,6 +12,7 @@ from pathlib import Path
 from hmz import atomic, places
 from hmz.cli import graph_console
 from hmz.cli.tree import Call
+from hmz.model.graph import DEFAULT_AGENT
 from hmz.rpc import Code
 from hmz.sdk import Refused
 
@@ -51,7 +52,8 @@ def _open(call: Call, home: Path) -> dict[str, str]:
             suffix = hashlib.sha256(bytes(workspace)).hexdigest()[:20]
             name = re.sub(r"[^A-Za-z0-9_-]", "-", repo.name)[:40] or "repo"
             binding = {"graph": f"{name}-{suffix}", "repo": str(repo)}
-            call.client.call("graph.init", binding)
+            agent = DEFAULT_AGENT if args.agent is None else args.agent
+            call.client.call("graph.init", {**binding, "agent": agent})
             atomic.creates(marker, json.dumps(binding), mode=0o600)
             return binding
         binding = _read(marker)
@@ -75,6 +77,10 @@ def main(argv: list[str] | None = None) -> int:
         "--workspace", type=Path, metavar="DIR", help="research workspace directory"
     )
     parser.add_argument(
+        "--agent",
+        help="agent for a new graph (e.g. codex/gpt-5); must match on resume",
+    )
+    parser.add_argument(
         "--resume",
         nargs="?",
         const="",
@@ -91,10 +97,12 @@ def main(argv: list[str] | None = None) -> int:
         x is not None for x in (args.repo, args.workspace, args.task)
     ):
         parser.error("--resume cannot be combined with --repo, --workspace or a task")
-    args.agent = None
+    doctor = args.task == "doctor" and not args.repo and not args.workspace
+    if doctor and args.agent is not None:
+        parser.error("doctor cannot be combined with --agent")
     call = Call(("graph", "console"), args)
     try:
-        if args.task == "doctor" and not args.repo and not args.workspace:
+        if doctor:
             try:
                 report = call.client.call("graph.doctor", {})
             except Refused as error:

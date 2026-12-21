@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from hmz.cli import graph_console
 from hmz.cli.tree import Arg, Command, Example, Field
-from hmz.model.graph import EXPERIMENT_APPROVAL
+from hmz.model.graph import EXPERIMENT_APPROVAL, check_agent
 
 _MAX_STEPS = 100
 
@@ -38,6 +38,12 @@ def _role(call: Call) -> None:
     if not 1 <= limit <= _MAX_STEPS:
         raise Refused("Use 1 to 100 steps.")
     chat = call.chat or ""
+    if chat:
+        try:
+            check_agent(call.client.chats.get(chat).agent, call.agent)
+        except ValueError as error:
+            raise Refused(str(error)) from error
+    call.client.call("graph.bind", {"graph": call.graph, "agent": call.agent})
     last = -1
     observed: dict[str, Any] = {}
     result: dict[str, Any] = {}
@@ -427,7 +433,9 @@ def _role_command(role: str) -> Command:
         prints="The reply and chat ID as JSON.",
         run=_role,
         methods=(
+            "graph.bind",
             "graph.show",
+            "chat.get",
             "chat.start",
             "chat.say",
             "epic.attach",
@@ -458,6 +466,7 @@ COMMANDS = (
                 prints="Console replies, one text object per JSON line.",
                 output=(Field("text", "string", "console output"),),
                 methods=(
+                    "graph.bind",
                     "graph.show",
                     "graph.status",
                     "graph.history",

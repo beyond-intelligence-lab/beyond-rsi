@@ -42,7 +42,7 @@ _DEFAULT_STEPS = 100
 _ERROR_LIMIT = 20
 _PASTE_END = b"\x1b[201~"
 _BUDGET = re.compile(
-    r"(?<![\d.])(\d+)\s*(?:个?规划)?(?:步|轮|(?:planning\s+)?(?:steps?|turns?|rounds?)\b)"
+    r"(?<![\d.])(\d+)\s*(?:个?规划)?(?:步|轮|次?决策|(?:planning\s+)?(?:steps?|turns?|rounds?|decisions?)\b)"
     r"|(?:--steps\b|steps\s*[:=]|步数上限[\uFF1A:]?)\s*(\d+)",
     re.IGNORECASE,
 )
@@ -304,8 +304,10 @@ class Console:
         self.terminal: Terminal | None = None
         self.input_line = InputLine()
         self.keyboard: Keyboard | None = None
-        self.agent = call.agent or "copilot-rsi/gpt-6.1-sol"
-        graph = self.rpc("show")
+        graph = self.rpc(
+            "bind", **({"agent": call.agent} if call.agent is not None else {})
+        )
+        self.agent: str = graph["agent"]
         self.policy = graph.get("feedback", {}).get("policy", "b-only")
         self.repo = graph["repo"]
         self.file = places.state() / "console" / f"{call.graph}.json"

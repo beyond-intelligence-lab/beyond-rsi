@@ -48,6 +48,7 @@ def test_prompt_distinguishes_active_models_and_default_effort() -> None:
 def test_escape_discards_late_actions_only_from_the_foreground(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
     call.client.call.return_value = {
+        "agent": call.agent,
         "repo": "demo",
         "revision": 1,
         "questions": {},
@@ -142,7 +143,12 @@ def test_input_history_stops_at_eight_and_restores_the_draft() -> None:
 )
 def test_confirmation_only_accepts_whole_answers(tmp_path: Path, choice: str) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
-    call.client.call.return_value = {"repo": "demo", "revision": 10, "questions": {}}
+    call.client.call.return_value = {
+        "agent": call.agent,
+        "repo": "demo",
+        "revision": 10,
+        "questions": {},
+    }
     with (
         patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
         patch("hmz.cli.graph_console.atomic.writes"),
@@ -169,6 +175,7 @@ def test_guide_requires_fresh_approval_after_limit(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
     run: Row = {"run": "R13", "status": "running", "steps": 4, "limit": "5"}
     state: Row = {
+        "agent": call.agent,
         "repo": "demo",
         "revision": 10,
         "paused": False,
@@ -199,7 +206,7 @@ def test_guide_requires_fresh_approval_after_limit(tmp_path: Path) -> None:
             {"op": "explore", "params": {"message": "keep going", "steps": 100}}
         ]
         console.line("no")
-        console.line("continue for 12 steps")
+        console.line("continue for 12 planning decisions")
         assert console.actions[0]["params"]["steps"] == 12
         call.client.call.side_effect = [state, {"run": "R14", "status": "running"}]
         console.line("yes")
@@ -218,6 +225,7 @@ def test_guide_requires_fresh_approval_after_limit(tmp_path: Path) -> None:
 def test_continuous_budget_confirmation_and_stop_are_run_scoped(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
     state: Row = {
+        "agent": call.agent,
         "repo": "demo",
         "revision": 1,
         "paused": False,
@@ -271,7 +279,12 @@ def test_continuous_budget_confirmation_and_stop_are_run_scoped(tmp_path: Path) 
 
 def test_replaced_run_and_original_error_history(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
-    call.client.call.return_value = {"repo": "demo", "revision": 10, "questions": {}}
+    call.client.call.return_value = {
+        "agent": call.agent,
+        "repo": "demo",
+        "revision": 10,
+        "questions": {},
+    }
     with (
         patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
         patch("hmz.cli.graph_console.atomic.writes") as writes,
@@ -302,7 +315,12 @@ def test_replaced_run_and_original_error_history(tmp_path: Path) -> None:
 
 def test_restore_only_displays_foreground_prose(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test")
-    call.client.call.return_value = {"repo": "demo", "questions": {}, "revision": 2}
+    call.client.call.return_value = {
+        "agent": call.agent,
+        "repo": "demo",
+        "questions": {},
+        "revision": 2,
+    }
     with (
         patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
         patch("hmz.cli.graph_console.atomic.writes"),
@@ -638,6 +656,7 @@ def test_waits_follow_ownership_and_nested_pauses() -> None:
 def test_foreground_keeps_old_unresolved_decisions(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="copilot-rsi/test", json=False)
     state: Row = {
+        "agent": call.agent,
         "repo": "demo",
         "revision": 50,
         "paused": False,
@@ -687,7 +706,12 @@ def test_priority_and_replayed_batch() -> None:
 
 def test_idle_delivery_yields_to_foreground(tmp_path: Path) -> None:
     call = MagicMock(graph="demo", agent="other/test")
-    call.client.call.return_value = {"repo": "demo", "questions": {}, "revision": 2}
+    call.client.call.return_value = {
+        "agent": call.agent,
+        "repo": "demo",
+        "questions": {},
+        "revision": 2,
+    }
     with (
         patch("hmz.cli.graph_console.places.state", return_value=tmp_path),
         patch("hmz.cli.graph_console.atomic.writes"),

@@ -91,8 +91,8 @@ bubblewrap 0.5 or later. From the checkout root, use uv to sync the Python
 3.13+ environment with all extras, build the CogAnchor package with Cargo,
 and put the virtual environment and Cargo build output on your `PATH`.
 
-Make sure the default agent (`copilot-rsi/gpt-6.1-sol`) is configured and
-signed in. Check that the local service and read-only sandbox can start:
+Configure and sign in to your chosen agent. Check that the local service
+and read-only sandbox can start:
 
 ```sh
 beyond doctor
@@ -111,6 +111,31 @@ committed code, so commit any changes you want included in the baseline.
 ```sh
 beyond
 ```
+
+The default is Copilot (`copilot-rsi/gpt-6.1-sol`). To use Codex instead,
+choose a model available to your signed-in Codex CLI. For example:
+
+```sh
+beyond --agent codex/gpt-6.2-sol
+```
+
+The first selection binds the graph to one agent for A, B, workers and
+verifiers. Reopening the workspace automatically reuses that agent.
+Specifying a different agent, model, account or reasoning effort is refused.
+Beyond-RSI also refuses to resume A or B if the saved chat is no longer read-only.
+To try another model, create a separate workspace for the same repository.
+
+For older graphs without a binding, Beyond-RSI infers the agent from the
+graph history and saved console sessions. If they disagree, it refuses
+to resume. If neither records an agent, the first selection binds the graph.
+New workspaces always default to Copilot, even after a Codex session.
+
+```sh
+beyond --resume
+```
+
+Token counts depend on what the agent reports. AI Credits are specific
+to Copilot; missing billing data does not mean a run was free.
 
 Tell A what to improve, what must stay true, and when to stop. For example:
 

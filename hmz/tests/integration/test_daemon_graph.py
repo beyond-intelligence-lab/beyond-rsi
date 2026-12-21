@@ -92,7 +92,7 @@ def test_graph_usage_scopes_local_billing_and_splits_reused_chats(
     ]
     call = MagicMock(graph="usage", agent=f"{backend}/test", json=False)
     call.client.call.side_effect = [
-        {"repo": str(tmp_path), "questions": {}, "revision": 0},
+        {"agent": call.agent, "repo": str(tmp_path), "questions": {}, "revision": 0},
         {"events": [dict(e, seq=i) for i, e in enumerate(events, 1)]},
         {"events": []},
         {"run": {"run": "R2", "steps": 1, "limit": "5"}},
@@ -1230,6 +1230,102 @@ def test_beyond_workspace(
     assert name not in default
     assert beyond.main([]) == 0
     assert capsys.readouterr().out == default
+
+
+def test_beyond_binds_each_graph_independently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from hmz.sdk import Refused
+    from hmz.sdk.client import Client
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    repo = tmp_path / "repo"
+    workspace = tmp_path / "workspace"
+    codex = "codex/gpt-5"
+    other = "codex/another"
+    args = ["--repo", str(repo), "--workspace", str(workspace)]
+    assert beyond.main([*args, "--agent", codex]) == 0
+    name = json.loads((workspace / ".beyond.json").read_bytes())["graph"]
+    assert codex in capsys.readouterr().out
+    assert beyond.main(["--resume"]) == 0
+    assert codex in capsys.readouterr().out
+    assert beyond.main(["--repo", str(repo)]) == 0
+    assert "copilot-rsi/gpt-6.1-sol" in capsys.readouterr().out
+    recent = places.state() / "beyond/last.json"
+    before = recent.read_bytes()
+    for path in (args, ["--resume", name], ["--workspace", str(workspace)]):
+        assert beyond.main([*path, "--agent", other]) == 1
+        assert codex in capsys.readouterr().err
+        assert recent.read_bytes() == before
+    assert beyond.main(["--resume", name]) == 0
+    assert codex in capsys.readouterr().out
+    with Client.local() as client:
+        for op, params in (
+            ("explore", {"agent": other, "message": "test"}),
+            ("feedback", {"policy": "b-only", "conductor": other}),
+            ("work", {"agent": other, "visit": "V1", "task": "edit"}),
+            (
+                "verify",
+                {"agent": codex, "conductor": other, "visit": "V1", "task": "check"},
+            ),
+        ):
+            with pytest.raises(Refused, match="bound to codex"):
+                client.call("graph." + op, {"graph": name, **params})
+        assert client.call("graph.show", {"graph": name})["revision"] == 1
+
+
+def test_beyond_infers_legacy_agent_and_refuses_mixed_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from hmz.sdk.client import Client
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    graph = {"graph": "old"}
+    with Client.local() as client:
+        client.call("graph.init", {**graph, "repo": str(tmp_path / "old")})
+        client.call(
+            "graph.feedback", {**graph, "policy": "b-only", "conductor": "codex/gpt-5"}
+        )
+        assert beyond.main(["--resume", "old"]) == 0
+        assert "codex/gpt-5" in capsys.readouterr().out
+        path = places.state() / "console/old.json"
+        state = json.loads(path.read_bytes())
+        state["sessions"] = {"A:copilot/test": "legacy-chat"}
+        path.write_text(json.dumps(state))
+        assert beyond.main(["--resume", "old"]) == 1
+        assert "cannot use" in capsys.readouterr().err
+        assert client.call("graph.show", graph)["revision"] == 2
+
+
+def test_beyond_preserves_a_console_only_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from hmz.sdk.client import Client
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with Client.local() as client:
+        client.call("graph.init", {"graph": "legacy", "repo": str(tmp_path / "repo")})
+        path = places.state() / "console/legacy.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "sessions": {"background:codex/test": "old"},
+                    "cursor": 1,
+                    "pending": [],
+                    "usage": {},
+                    "memory": [],
+                    "compactions": 0,
+                }
+            )
+        )
+        assert beyond.main(["--resume", "legacy"]) == 0
+        assert "codex/test" in capsys.readouterr().out
+        path.unlink()
+        assert beyond.main(["--resume", "--agent", "copilot/test"]) == 1
+        assert "bound to codex/test" in capsys.readouterr().err
+        assert beyond.main(["--resume"]) == 0
+        assert "codex/test" in capsys.readouterr().out
 
 
 def test_existing_repository(

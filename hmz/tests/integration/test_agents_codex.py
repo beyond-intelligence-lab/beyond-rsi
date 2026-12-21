@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from hmz.coganchor.agents import (
     Question,
     Verdict,
 )
+from hmz.coganchor.agents.usage import CodexUsage
 from hmz.coganchor.fence import READ, WRITE, Fence
 from hmz.harnessdrivers.builtin.codex.agent import CodexAgent, CodexAgentConfig
 from hmz.model.reflective import ReflectiveCommand, ReflectiveTool
@@ -97,6 +99,7 @@ def test_a_turn_says_what_it_did_and_what_it_spent(codex: Standins) -> None:
     assert said[-1].text == "hello"
     assert dict(said[-1].tokens) == {"gpt-stand-in": 17}
     assert said[-1].spent.output == 7
+    assert CodexUsage().read(session.id)["counts"]["totalTokens"] == 17
     (launch,) = (one for one in codex.calls() if not one.stdin)
     assert launch.argv[0] == "app-server"
     assert launch.env["HMZ_TEST_INHERITED"] == "from-the-flow"
@@ -120,6 +123,31 @@ def test_a_run_keeps_its_threads_where_no_supervisor_answers_their_paths(
     assert json.loads(kept.read_text()) == {"thread": "t-1"}
     assert agent.kept() == tmp_path / "epic" / "codex"
     assert not list((tmp_path / "home").glob(".codex/sessions/*"))
+
+
+def test_fork_repairs_only_its_missing_managed_rollout(
+    codex: Standins, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hmz.coganchor.providers.redirect.supervises", lambda: False)
+    setting("sessions_in_epic", value=True)
+    agent = CodexAgent(CONFIG)
+    agent.keeps = tmp_path / "epic"
+    session = agent.new()
+    assert session("log") == "log"
+    home = tmp_path / "epic" / "codex"
+    relative = Path("sessions/rollout-t-1.jsonl")
+    old = tmp_path / "homes/hmz.12345678/hmz.abcdefgh" / relative
+    with contextlib.closing(sqlite3.connect(home / "state_5.sqlite")) as db:
+        db.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT)")
+        db.executemany(
+            "INSERT INTO threads VALUES (?, ?)",
+            [("t-1", str(old)), ("other", str(old))],
+        )
+        db.commit()
+        assert session.fork()("next") == "next"
+        paths = dict(db.execute("SELECT * FROM threads"))
+        assert Path(paths["t-1"]).samefile(home / relative)
+        assert paths["other"] == str(old)
 
 
 def test_one_server_holds_the_thread_across_turns(codex: Standins) -> None:

@@ -8,7 +8,7 @@
   "properties": {
     "seq": {"type":"integer", "minimum":1},
     "at": {"type":"number", "description":"Unix seconds"},
-    "kind": {"enum":["init","configure","visit","edge","pause","resume","started","chat","finished","failed","published","feedback","question","decision","escalated","blocked","explore","steer","decide","plan","queued","settled","draining","ended","archive","restore","reconciled","usage","finalizing"]},
+    "kind": {"enum":["init","bind","configure","visit","edge","pause","resume","started","chat","finished","failed","published","feedback","question","decision","escalated","blocked","explore","steer","decide","plan","queued","settled","draining","ended","archive","restore","reconciled","usage","finalizing"]},
     "data": {"type":"object", "additionalProperties":{"type":"string"},
       "properties":{
         "from_job":{"type":"string","pattern":"^J[1-9][0-9]*$"},
@@ -17,6 +17,10 @@
       }
     }
   },
+  "allOf": [{
+    "if": {"properties":{"kind":{"const":"bind"}}},
+    "then": {"properties":{"data":{"required":["agent"],"properties":{"agent":{"type":"string","minLength":1}}}}}
+  }],
   "if": {"properties":{"kind":{"const":"draining"}}},
   "then": {"properties":{"data":{
     "required":["status","target","reason"],
