@@ -1,112 +1,42 @@
-# Humanize _(hmz)_
+# Beyond-RSI
 
-![Humanize](https://socialify.git.ci/humanfia/humanize/image?description=1&font=Raleway&forks=1&issues=1&logo=https%3A%2F%2Fraw.githubusercontent.com%2Fhumanfia%2Fhumanize%2Frefs%2Fheads%2Fmain%2Fdocs%2Fpublic%2Flogo.svg&name=1&owner=1&pattern=Circuit+Board&pulls=1&stargazers=1&theme=Auto)
+Beyond-RSI lets you run branching experiments in a Git repository, compare
+results, and publish verified changes.
 
-The agent flow system for token maxxing.
+In the `beyond` console, you set a goal with **A**, the agent you talk to.
+**B**, the background conductor, explores paths toward that goal and assigns
+work to agents in separate Git worktrees. Each experiment is a *visit* in
+the research graph. A separate verifier checks a frozen commit, so you can
+trace a result back to the code that produced it.
 
-Humanize is infrastructure, not a flow. A flow is a Python program that says what to ask and of
-whom; Humanize is what it runs on. It schedules the many different nous a flow asks for -- a
-nous is a harness, an account, a model and an effort -- gives each agent an environment to work
-in, on this machine, over SSH, in a container or on a cluster, holds the whole run to one
-budget, and keeps the record it can be resumed and traced from.
-
-## Background
-
-Where Humanize is going, which is not a measurement of where it is: one flow driving a million
-agents in a million environments for a month, on one task. A task of that size is not
-done by one model in one session, so what Humanize is built around is the scheduling: many
-different nous, with retries and fallback from one to the next, on as many machines as the work
-needs. It ships no flow of its own.
+Use [`beyond`](prot/cli/beyond.1.scd) for interactive research or
+[`hmz graph`](prot/cli/hmz-graph.1.scd) to script individual steps.
 
 ## Install
 
-### Humanize Desktop
-
-Humanize Desktop is the page of `hmz web` in a window of its own. Download it from the
-[latest release](https://github.com/humanfia/humanize/releases/latest):
-`humanize-<version>-macos-universal.dmg` on macOS, where you install Humanize CLI as below
-too, or `humanize-<version>-windows-x64-setup.exe` on Windows, where the app installs `hmz`
-itself, in WSL 2 (`wsl --install`).
-[Install and update](https://humanfia.ai/humanize/user/install) says how to open it the
-first time.
-
-### Humanize CLI
-
-Humanize CLI needs Python 3.13 or newer, [uv](https://docs.astral.sh/uv/), and a coding agent
-CLI you are signed in to, such as Claude Code or Codex.
+From the root of this checkout, use [uv](https://docs.astral.sh/uv/) to
+set up Python 3.13+ and [Rust](https://rustup.rs/) to build CogAnchor.
+You also need Git, a C compiler, Perl, Make, and on Linux, bubblewrap 0.5+.
 
 ```sh
-uv tool install --python '>=3.13' hmz
+uv sync --all-extras
+cargo build -p coganchor
+source .venv/bin/activate
+export PATH="$PWD/target/debug:$PATH"
+beyond doctor
 ```
 
-Three backends need a package of their own: `[dsh]` for DeepSeek Harness, `[kimi]` for Kimi
-Code, `[litellm]` for litellm, `[all]` for all three.
+For the default agent (`copilot-rsi/gpt-6.1-sol`), sign in to GitHub Copilot
+CLI and add this entry to `~/.config/hmz/settings.toml`:
 
-```sh
-uv tool install --python '>=3.13' 'hmz[all]'
-```
-
-`hmz update` moves it to the newest release, keeping the extras it was installed with.
-
-Or run it without installing, from a copy uv caches -- `@latest` asks for the newest release:
-
-```sh
-uvx --python '>=3.13' hmz@latest
-uvx --python '>=3.13' --from 'hmz[all]' hmz web
+```toml
+[clis.copilot-rsi]
+command = ["copilot", "--acp"]
 ```
 
 ## Usage
 
-Open the terminal interface in a repository, on a chat with your coding agent; `$<flow>` or
-`/flow <flow> <task>` starts a flow from there, and `/chat` comes back to the chat:
-
-```sh
-hmz
-```
-
-Or open every epic on this machine in a browser:
-
-```sh
-hmz web
-```
-
-Or say one thing to an agent from your shell:
-
-```sh
-hmz chat start -a claude/claude-opus-5:high "What does this repository do?"
-```
-
-Humanize ships no flow: install one from the official
-[flowverse](https://github.com/humanfia/flowverse) in `/flow`, under **Flowverses**, or write
-your own in `.hmz/flows/` with Python and an `hmz.toml` manifest. Use `@local/<id>` for
-a project flow. To run the installed `ralph_loop` from your shell with a budget:
-
-```sh
-hmz exec -f ralph_loop -a agent=claude/claude-opus-5:high -p budget.cost=5 "Make the tests pass"
-```
-
-Or name a version by its repository and tag, with nothing installed:
-
-```sh
-hmz exec -f git+https://github.com/humanfia/flows@ralph_loop-v0.2.0#ralph_loop \
-    -a agent=claude/claude-opus-5:high -p budget.cost=5 "Make the tests pass"
-```
-
-A flow's environments can be put on another machine with `-e`: an ssh host, a docker container,
-a Slurm job, or any [env driver](https://humanfia.ai/humanize/builder/env-drivers) installed
-with `hmz env-drivers install`.
-
-Or teach your coding agents the `hmz` command line, as a skill in each one's own folder:
-
-```sh
-hmz skill add
-```
-
-Agents run with approvals bypassed, so start in a scratch repository. The
-[documentation](https://humanfia.ai/humanize/) starts with a
-[first task in the terminal](https://humanfia.ai/humanize/tutorials/first-task-terminal).
-
-### Local research graphs
+### Open a research workspace
 
 Run `beyond` at a committed Git root or in an empty directory to talk to A.
 Use `beyond "your first task"` to start with a message, or
@@ -146,6 +76,8 @@ prefer a compatible `bwrap` (bubblewrap 0.5+) in the Python environment's
 `bin` directory. Otherwise they use system discovery. If the probe reports
 an old version, install a compatible bubblewrap and let existing controllers
 exit when idle before retrying. This probe does not test Copilot sign-in.
+
+### Guide exploration
 
 Open `hmz graph console GRAPH` for an existing local graph (default agent
 `copilot-rsi/gpt-6.1-sol`, override with `--agent`). The terminal status
@@ -194,6 +126,9 @@ and `ERROR` for failures and interruptions. Each notice says
 who can act: answer user questions, retry B's decisions with `resolve`,
 or resume the paused scope. Approving a path does not lift a pause.
 Redirected output stays compact.
+
+### Compare experiments
+
 `/research` shows self-reported metrics, evidence, hypotheses and compressed
 storage. A worker may return `HMZ_RESULT:` followed by JSON matching
 `prot/daemon/schemas/research-result.schema.json`. At most four proposals
@@ -223,6 +158,9 @@ and known matching environment fingerprints for current verified commits.
 Device allocations must match. For `on-demand`, all commands in a job
 must resolve to one allocation, not just the same request string.
 These remain session reports, not independent proof of the underlying data.
+
+### Track usage and resume conversations
+
 After five idle seconds the terminal reports human questions, failures,
 then progress. `/usage` shows graph totals, roles, visits, exploration runs
 and the latest budget. Cached input is a share of input tokens, not extra
@@ -236,6 +174,8 @@ and a planning chat per graph and agent. Their own harness settings govern
 auto-compaction, even without counters. `/compact` requests native foreground
 compaction. Other agents use local excerpts at 8192 estimated retained tokens.
 `/quit` leaves B running. Local memory and pending notices survive exit.
+
+### Configure a graph
 
 Use `hmz graph` on a machine with Git and CogAnchor. Each visit has a detached
 worktree. Work and verification use separate chats; verification reads a frozen
@@ -252,7 +192,72 @@ Configured jobs receive the visit baseline's `prompts/work.md` or
 `prompts/verify.md`, `docs/memory.md` (each at most 8192 bytes), and the
 first 64 tracked tool names. Review and publish edits before new visits use them.
 
-**Device scheduling**
+### How a research graph grows
+
+Suppose the goal is to cut median latency below 8 ms without changing the
+output. The numbers below are illustrative. Solid arrows between visits
+show selected paths. The dotted arrow marks a proposal with no worktree
+or measurements yet.
+
+```mermaid
+flowchart TD
+    V1["V1: Baseline<br/>10.0 ms, published"]
+    V1 -->|E1: Fuse kernels| V2["V2: Fusion<br/>8.4 ms, verified"]
+    V1 -->|E2: Change layout| V3["V3: New layout<br/>Rejected: output mismatch"]
+    V1 -.->|E3: Try batching| P["Deferred proposal<br/>No visit yet"]
+    V2 -->|E4: Tune tile size| V4["V4: Tuned fusion<br/>7.6 ms, verified"]
+    V4 -->|Manual publish| T["New shared tip"]
+```
+
+1. **Establish the baseline.** Verify V1 and publish it to the local graph
+   branch. Keep the inputs, correctness check, timing protocol and GPU fixed.
+2. **Explore alternatives.** Select E1 and E2 and create V2 and V3 from
+   the same published baseline. They can run independently. Defer E3 until
+   you know whether batching is worth exploring. Under `b-only`, B can
+   select proposals; human decisions take precedence.
+3. **Extend the promising candidate.** V3 fails correctness. V2 passes but
+   misses the latency target. Select E4 and start V4 from V2's unpublished
+   code. If `J6` verified V2 and E4 targets `tiling`, use:
+
+   ```sh
+   hmz graph visit demo tiling "Tune tile size" --via E4 --from-job J6
+   ```
+
+   `--via` records **why** the experiment exists. `--from-job` chooses
+   **which code** it starts from. Without it, V4 would start from V1, the
+   shared tip, not V2. V4 inherits neither the verdict nor the measurements.
+4. **Verify and publish.** Check V4 independently and compare it with V1
+   using `/compare V1 V4`. If the shared tip is unchanged and can fast-forward
+   to V4, `hmz graph publish demo V4` makes V4 the baseline for the next round.
+
+### Work locks and device leases
+
+Two workers can safely edit different worktrees yet still interfere with
+each other's GPU measurements. Choose the two controls independently:
+
+| Control | Scope | When to use it |
+| --- | --- | --- |
+| `--lock V2` | Same resource name anywhere in one graph | Use the same name for overlapping edits. While one worker holds it, the graph refuses another `work` request with that name. |
+| `--devices none` | One job | Build or edit without reserving a device. CUDA is hidden. |
+| `--devices shared:gpu:0` | GPU 0 across graphs on the same daemon | Run compatible correctness checks concurrently. |
+| `--devices exclusive:gpu:0` | GPU 0 and all its subpaths on that daemon | Measure latency or profile without other participating jobs on that GPU. |
+| `--devices on-demand` | One foreground command at a time | Acquire a lease with `hmz device run` and release it when the command exits. |
+
+For example, B can schedule the two branches above as follows, assuming
+enough CPU and memory. Each column is a phase, not a fixed time interval.
+
+| Visit | Prepare | Check outputs | Measure latency |
+| --- | --- | --- | --- |
+| V2 | Build with `--lock V2` and `--devices none` | Share GPU 0 with V3 | Verify on GPU 0 exclusively |
+| V3 | Build with `--lock V3` and `--devices none` | Share GPU 0 with V2 | Skip timing after the mismatch |
+
+If V2 requests exclusive access while V3 is still checking outputs, B's
+queue waits for the last shared holder to release GPU 0. A direct
+`hmz graph verify` request instead fails on conflict. Work on GPU 1 can
+continue. A work lock alone never reserves a GPU, and a device lease
+does not protect files.
+
+#### Device scheduling examples
 
 B receives device scheduling instructions on each exploration turn. See
 the [device-locks skill](.claude/skills/device-locks/SKILL.md) for action
@@ -315,12 +320,12 @@ keeps its place ahead of later readers during temporary capacity pressure.
 Only jobs using the same daemon participate. They need no additional
 lock file between visits; external device users need separate coordination.
 
-**Example graph**
+### Example graph
 
 ```sh
 repo=$(mktemp -d)
 graph=demo-$$
-agent=claude/claude-haiku-4-5
+agent=copilot-rsi/gpt-6.1-sol
 hmz graph init "$graph" "$repo"
 hmz graph visit "$graph" baseline "Add an addition example"
 hmz graph work "$graph" V1 "$agent" "Write tools/add.py printing 2+3 and document it in docs/result.md"
@@ -334,8 +339,8 @@ hmz graph show "$graph"
 hmz graph history "$graph"
 ```
 
-For Copilot, add `copilot --acp` as a [custom CLI](https://humanfia.ai/humanize/user/gateways#add-a-cli-that-speaks-acp)
-named `copilot` and use `copilot/MODEL` with a model your CLI supports.
+### Verify and recover results
+
 The ACP adapter excludes Copilot's untagged connector startup notice from
 the reply. Progress text may precede or follow a standalone `PASS <commit>`
 or an `HMZ_` record. Use one unquoted, top-level marker outside code;
@@ -377,6 +382,8 @@ if the graph changed, preview again. Recovered proposals follow the same
 selection policy. Only the latest verification on a live, unpublished visit can
 be corrected for the same candidate. Stale or conflicting results are for
 inspection only. Recovery never runs an agent, publishes or restarts B.
+
+### Run and steer exploration
 
 `hmz graph observe "$graph" "$agent" "What is blocked?"` gives A the current
 summary. `hmz graph direct "$graph" "$agent" "Verify V1 and check the result is 5" --allow verify`
@@ -432,6 +439,8 @@ started jobs still finish. Use `pause` for a reversible hold.
 daemon leaves interrupted runs for inspection, not automatic replay.
 Publication is manual: check `verified` and use `hmz graph publish GRAPH VISIT`.
 
+### Handle decisions and interruptions
+
 Workers and verifiers can reply `HMZ_ASK: ...` to release resources and
 request a decision. For `HMZ_ASK:` and `HMZ_ANSWER:`, all remaining lines
 belong to the question or decision, including any qualifications.
@@ -460,19 +469,9 @@ the new base. Worktrees and events are retained locally.
 
 ## Contributing
 
-Pull requests are welcome: the organization's [contributing
-guide](https://github.com/humanfia/.github/blob/main/CONTRIBUTING.md) says how to propose one,
-and the [Maintainer Guide](https://humanfia.ai/humanize/maintainer/) how to set
-up a checkout and run the checks. The code follows
-[`prot/`](https://github.com/humanfia/humanize/tree/main/prot), which states every interface of
-each part of Humanize in the standard spec of its kind, and what each part touches outside
-itself in `effects.yaml`. Report a bug or request a feature through the [issue
-forms](https://github.com/humanfia/humanize/issues/new/choose), and report a vulnerability
-privately, as the organization's [security
-policy](https://github.com/humanfia/.github/blob/main/SECURITY.md) says. Everyone taking part
-follows the [Code of
-Conduct](https://github.com/humanfia/.github/blob/main/CODE_OF_CONDUCT.md).
+Issues and pull requests are welcome. Follow the [repository guidelines](AGENTS.md)
+and keep interface changes in sync with the [protocols](prot/).
 
 ## License
 
-Apache-2.0 &copy; Humanfia
+[Apache-2.0](LICENSE) &copy; Humanfia
