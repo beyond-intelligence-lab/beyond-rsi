@@ -241,6 +241,7 @@ def _prepare(
             "success, negative (valid negative result), blocked (not run), or partial. "
             "Blocked and partial require nonempty reason and checkpoint strings. "
             "Never claim success merely because preparation finished. "
+            "No other keys. Put analysis in evidence or a referenced artifact. "
             "Keep each string within 1024 characters. Propose only; do not select paths."
         )
     decisions = [
@@ -272,6 +273,12 @@ def _prepare(
             "Share only concurrent-safe work; use exclusive for isolation or timing. "
             "Finish all device processes inside that command."
         )
+    elif params["devices"] == "none":
+        task += (
+            "\nDevice lease for this job: none. No device commands can acquire a "
+            "lease. If device work is needed, preserve the checkpoint and report "
+            "the missing allocation rather than attempting an upgrade."
+        )
     elif params["devices"] != "auto":
         task += (
             f"\nDevice lease for this job: {params['devices']}. "
@@ -283,8 +290,9 @@ def _prepare(
     if params["devices"] != "auto":
         task += (
             " HMZ_DEVICE_CONTEXT is daemon-provided JSON (graph, job, devices, "
-            "gpu_allowlist); hmz device status shows the job allocation. Never print "
-            "the private token."
+            "gpu_allowlist). Use hmz device status only in the parent job. Inside "
+            "hmz device run read HMZ_DEVICE_CONTEXT directly; nested device commands "
+            "have no job token. Never print the private token."
         )
     task += handoff
     task += (
@@ -1066,8 +1074,10 @@ def _plan(
         "Skill: device-locks. Queue independent work in parallel. Request only the "
         "resources each job needs: none for no devices (CUDA hidden), shared:KIND:ID "
         "for concurrent-safe access, exclusive:KIND:ID for isolation, mutation or "
-        "timing. Use on-demand for intermittent access with "
-        "hmz device run --devices MODE:KIND:ID -- COMMAND. "
+        'timing. For intermittent access set "devices":"on-demand" on the job, '
+        "then use hmz device run --devices MODE:KIND:ID -- COMMAND. "
+        "Never combine on-demand with a device ID. A none job cannot acquire "
+        "devices even if its task requests them. "
         "A worked job does not imply experiment success. Read outcome, reason and "
         "checkpoint. Keep negative results. For blocked or partial, identify the "
         "missing prerequisite, repair it within your authority or defer the branch. "
@@ -1468,6 +1478,8 @@ def _conduct(history: History, workers: list[threading.Thread]) -> Fields:
                 ),
                 dict[str, str](),
             )
+        if review := graph_decisions.closeout_review(view):
+            view["closeout_review"] = review
         plan = _plan(history, state["repo"], view, previous, live.failures)
         with _changed:
             if terminal := live.terminal():

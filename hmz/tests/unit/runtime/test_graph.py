@@ -9,7 +9,12 @@ from unittest.mock import patch
 import pytest
 
 from hmz.runtime.graph import Event, admit, overview, project, verdict
-from hmz.runtime.graph_decisions import autonomous_reply, evidence, permission
+from hmz.runtime.graph_decisions import (
+    autonomous_reply,
+    closeout_review,
+    evidence,
+    permission,
+)
 from hmz.runtime.graph_pool import (
     CapacityError,
     DeviceBusyError,
@@ -20,6 +25,49 @@ from hmz.runtime.graph_pool import (
 from hmz.runtime.graph_reconciliation import reconciliation
 from hmz.runtime.graph_reply import decision, record
 from hmz.runtime.graph_research import measurement_fields, report_fields
+
+
+def test_closeout_keeps_partial_work_distinct_from_later_jobs_and_verdicts() -> None:
+    view: Event = {
+        "jobs": {
+            "J1": {
+                "visit": "V1",
+                "role": "work",
+                "status": "worked",
+                "outcome": "partial",
+            },
+            "J2": {
+                "visit": "V1",
+                "role": "work",
+                "status": "worked",
+                "outcome": "success",
+            },
+            "J3": {
+                "visit": "V2",
+                "role": "work",
+                "status": "worked",
+                "outcome": "negative",
+            },
+            "J4": {"visit": "V2", "role": "verify", "status": "verified"},
+            "J5": {"visit": "V3", "role": "work", "status": "worked"},
+        },
+        "edges": {"E1": {"decision": "deferred"}, "E2": {"decision": "rejected"}},
+    }
+    view["queue"] = {
+        jid: {"job": jid, "status": job["status"]}
+        for jid, job in view["jobs"].items()
+        if jid != "J5"
+    }
+    assert closeout_review(view) == {
+        "work_by_visit": {
+            "V1": {"J1": "partial", "J2": "success"},
+            "V2": {"J3": "negative"},
+        },
+        "verification_by_visit": {"V2": {"J4": "verified"}},
+        "deferred_edges": ["E1"],
+    }
+    view["queue"]["T6"] = {"status": "queued"}
+    assert not closeout_review(view)
 
 
 def test_permission_does_not_choose_between_alternatives() -> None:

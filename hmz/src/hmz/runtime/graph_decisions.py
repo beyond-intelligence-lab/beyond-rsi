@@ -49,6 +49,40 @@ def autonomous_reply(answer: str) -> str:
     return reply
 
 
+def closeout_review(view: Event) -> Event:
+    """Index this run's evidence when idle, without treating later work as a verdict."""
+    queue = view["queue"]
+    if (
+        not queue
+        or any(item["status"] in {"queued", "running"} for item in queue.values())
+        or any(job["status"] == "running" for job in view["jobs"].values())
+    ):
+        return {}
+    work: dict[str, Fields] = {}
+    verification: dict[str, Fields] = {}
+    for item in queue.values():
+        jid = item.get("job")
+        if not jid:
+            continue
+        job = view["jobs"][jid]
+        visit = job["visit"]
+        if job["role"] == "verify":
+            verification.setdefault(visit, {})[jid] = job["status"]
+        else:
+            work.setdefault(visit, {})[jid] = (
+                job.get("outcome", "unknown")
+                if job["status"] == "worked"
+                else job["status"]
+            )
+    return {
+        "work_by_visit": work,
+        "verification_by_visit": verification,
+        "deferred_edges": [
+            eid for eid, edge in view["edges"].items() if edge["decision"] == "deferred"
+        ],
+    }
+
+
 def evidence(
     events: list[Event], state: Event, question: Fields, *, direct_only: bool = False
 ) -> str:

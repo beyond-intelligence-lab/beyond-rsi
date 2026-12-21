@@ -201,6 +201,12 @@ resources. They share evaluation criteria, tools and baselines. B shifts
 effort as evidence comes in and favors on-demand leases when a worker
 alternates between preparation and device use.
 
+When the queue is idle, B reviews this run's work outcomes by visit, formal
+verification results and deferred paths before stopping. A blocked experiment
+is not a negative result, and a successful job is not a verified visit.
+Reusable tools and reproducible negative findings can merit verification
+without proving the original goal. Publication still requires human action.
+
 In this example, solid arrows between visits show paths that were tried.
 The dotted path is still just an idea. The timings are illustrative.
 

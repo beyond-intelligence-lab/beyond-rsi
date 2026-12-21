@@ -871,6 +871,7 @@ def test_gpu_planning_and_cancelled_jobs(
         return "checked"
     if said.startswith("experiment"):
         assert "Previous failure" not in said
+        assert "Inside hmz device run read HMZ_DEVICE_CONTEXT directly" in said
         import subprocess
         cli = ["hmz", "device"]
         status = subprocess.run(cli + ["status"], capture_output=True, text=True)
@@ -880,7 +881,9 @@ def test_gpu_planning_and_cancelled_jobs(
         assert context == json.loads(os.environ["HMZ_DEVICE_CONTEXT"])
         assert context["devices"] == "on-demand" and not os.environ["CUDA_VISIBLE_DEVICES"]
         for mode,code in [("shared",7),("exclusive",0)]:
-            script = ("import os,sys; assert 'HMZ_DEVICE_TOKEN' not in os.environ;"
+            script = ("import os,sys,json; assert 'HMZ_DEVICE_TOKEN' not in os.environ;"
+                      "assert json.loads(os.environ['HMZ_DEVICE_CONTEXT'])['devices'] == "
+                      +repr(mode+":gpu:GPU-a")+";"
                       "assert os.environ['CUDA_VISIBLE_DEVICES'] == 'GPU-a';"
                       "sys.exit("+str(code)+")")
             child = subprocess.run(cli + ["run","--devices",mode+":gpu:any","--",
@@ -948,6 +951,10 @@ def test_blocked_experiment_requires_changed_plan_and_reuses_job_lease(
         if any(q["status"] in ("queued","running") for q in queue):
             return '{"op":"wait"}'
         if len(queue) >= 2:
+            review = state["closeout_review"]
+            assert review["work_by_visit"]["V1"] == {
+                queue[0]["job"]:"blocked", queue[1]["job"]:"unknown"}
+            assert not review["verification_by_visit"]
             return '{"op":"done"}'
         task,devices = "smoke","shared:remote:lab"
         if queue and "Unchanged experiment" in state["run"]["last"].get("error",""):
@@ -966,6 +973,7 @@ def test_blocked_experiment_requires_changed_plan_and_reuses_job_lease(
             outcome="blocked",reason="invented gate",checkpoint="collector",
             metrics={},proposals=[]))
     if said.startswith("repair collector"):
+        assert "No device commands can acquire a lease" in said
         return "repaired"''',
         )
     )

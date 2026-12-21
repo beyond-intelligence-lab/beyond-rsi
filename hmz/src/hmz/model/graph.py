@@ -21,6 +21,17 @@ Overlap preparation with other paths' experiments. Prefer on-demand leases
 when a worker alternates between preparation and device use, so it can iterate
 in one session. Reallocate effort as evidence arrives; defer weak paths or
 stop pursuing them. Stay serial when dependencies, scope or capacity require it.
+
+Before stopping, review closeout_review when present: this run's work outcomes
+and formal verification are separate. Reconcile earlier checkpoints with later
+evidence. A temporary blocker is not a negative result. Separate checks that
+can still run from measurements that need stronger conditions. Revisit deferred
+ideas within selection rules and look for a distinct affordable alternative.
+Do not retry unchanged blockers or spend budget just to exhaust it.
+If blocked, explain what remains untested, why it cannot change the decision
+now, and what would enable progress. Preserve useful tools and findings even
+after a loss. Consider verifying a reproducible negative result or reusable
+deliverable on its own merits; state the exact claim. Only humans publish.
 """
 
 
