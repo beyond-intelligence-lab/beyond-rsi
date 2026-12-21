@@ -11,9 +11,11 @@ import pytest
 from hmz.runtime.graph import Event, admit, overview, project, verdict
 from hmz.runtime.graph_decisions import (
     autonomous_reply,
+    blocker_review,
     closeout_review,
     evidence,
     permission,
+    settlement_pending,
 )
 from hmz.runtime.graph_pool import (
     CapacityError,
@@ -25,49 +27,6 @@ from hmz.runtime.graph_pool import (
 from hmz.runtime.graph_reconciliation import reconciliation
 from hmz.runtime.graph_reply import decision, record
 from hmz.runtime.graph_research import measurement_fields, report_fields
-
-
-def test_closeout_keeps_partial_work_distinct_from_later_jobs_and_verdicts() -> None:
-    view: Event = {
-        "jobs": {
-            "J1": {
-                "visit": "V1",
-                "role": "work",
-                "status": "worked",
-                "outcome": "partial",
-            },
-            "J2": {
-                "visit": "V1",
-                "role": "work",
-                "status": "worked",
-                "outcome": "success",
-            },
-            "J3": {
-                "visit": "V2",
-                "role": "work",
-                "status": "worked",
-                "outcome": "negative",
-            },
-            "J4": {"visit": "V2", "role": "verify", "status": "verified"},
-            "J5": {"visit": "V3", "role": "work", "status": "worked"},
-        },
-        "edges": {"E1": {"decision": "deferred"}, "E2": {"decision": "rejected"}},
-    }
-    view["queue"] = {
-        jid: {"job": jid, "status": job["status"]}
-        for jid, job in view["jobs"].items()
-        if jid != "J5"
-    }
-    assert closeout_review(view) == {
-        "work_by_visit": {
-            "V1": {"J1": "partial", "J2": "success"},
-            "V2": {"J3": "negative"},
-        },
-        "verification_by_visit": {"V2": {"J4": "verified"}},
-        "deferred_edges": ["E1"],
-    }
-    view["queue"]["T6"] = {"status": "queued"}
-    assert not closeout_review(view)
 
 
 def test_permission_does_not_choose_between_alternatives() -> None:
@@ -132,6 +91,119 @@ def test_legacy_autonomous_question_uses_original_verdict_and_closes_queue() -> 
     assert state["visits"]["V3"]["status"] == "ready"
     assert state["jobs"]["J5"]["status"] == "rejected"
     assert state["run"]["status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    ("role", "status"),
+    [
+        ("work", "worked"),
+        ("work", "failed"),
+        ("verify", "verified"),
+        ("verify", "rejected"),
+    ],
+)
+def test_planning_waits_for_assignment_settlement(role: str, status: str) -> None:
+    events: list[Event] = []
+
+    def record_event(kind: str, **data: str) -> Event:
+        events.append({"seq": len(events) + 1, "kind": kind, "data": data})
+        return overview(events, project(events), live=True)
+
+    record_event("init")
+    record_event("visit", visit="V6", node="permutations")
+    record_event("explore", run="R156", status="running")
+    record_event("queued", id="T172", visit="V6", op=role)
+    active = record_event(
+        "started", assignment="T172", job="J19", visit="V6", role=role, candidate=""
+    )
+    assert not settlement_pending(active)
+    assert not closeout_review(active)
+    result = record_event(
+        "failed" if status == "failed" else "finished", job="J19", status=status
+    )
+    assert settlement_pending(result)
+    settled = record_event("settled", id="T172", status=status, summary="evidence")
+    assert not settlement_pending(settled)
+    assert closeout_review(settled)
+
+
+def test_closeout_keeps_partial_work_distinct_from_later_jobs_and_verdicts() -> None:
+    view: Event = {
+        "jobs": {
+            "J1": {
+                "visit": "V1",
+                "role": "work",
+                "status": "worked",
+                "outcome": "partial",
+            },
+            "J2": {
+                "visit": "V1",
+                "role": "work",
+                "status": "worked",
+                "outcome": "success",
+            },
+            "J3": {
+                "visit": "V2",
+                "role": "work",
+                "status": "worked",
+                "outcome": "negative",
+            },
+            "J4": {"visit": "V2", "role": "verify", "status": "verified"},
+            "J5": {"visit": "V3", "role": "work", "status": "worked"},
+        },
+        "edges": {"E1": {"decision": "deferred"}, "E2": {"decision": "rejected"}},
+    }
+    view["queue"] = {
+        jid: {"job": jid, "status": job["status"]}
+        for jid, job in view["jobs"].items()
+        if jid != "J5"
+    }
+    assert closeout_review(view) == {
+        "work_by_visit": {
+            "V1": {"J1": "partial", "J2": "success"},
+            "V2": {"J3": "negative"},
+        },
+        "verification_by_visit": {"V2": {"J4": "verified"}},
+        "deferred_edges": ["E1"],
+    }
+    view["queue"]["T6"] = {"status": "queued"}
+    assert not closeout_review(view)
+
+
+def test_blocker_review_finds_late_references_even_after_large_replies() -> None:
+    jobs: dict[str, Event] = {}
+    events: list[Event] = []
+    for seq in range(1, 13):
+        jid = f"J{seq}"
+        jobs[jid] = {"visit": "V1", "role": "work", "candidate": "", "status": "worked"}
+        events.append(
+            {
+                "seq": seq,
+                "kind": "finished",
+                "data": {
+                    "job": jid,
+                    "visit": "V1",
+                    "status": "worked",
+                    "answer": "large" * 2000 if seq < 11 else "original scope",
+                },
+            }
+        )
+    jobs["J12"]["outcome"] = "blocked"
+    events[-1]["data"]["answer"] = "Unavailable: " + ", ".join(jobs)
+    view: Event = {"jobs": jobs, "run": {"message": "Continue", "guidance": []}}
+    rows = json.loads(blocker_review(events, view))
+    assert {r["job"] for r in rows} == set(jobs)
+    assert sum(len(r["reply"]) for r in rows) <= 24576
+    assert all(r["reply"] for r in rows)
+    assert next(r for r in rows if r["job"] == "J11")["reply"] == "original scope"
+    events.extend(
+        [
+            {"kind": "ended", "seq": 13, "data": {"error": "Missing J11 scope"}},
+            {"kind": "explore", "seq": 14, "data": {"message": "Resume"}},
+        ]
+    )
+    [prior] = json.loads(blocker_review(events, view))
+    assert prior["reply"] == "original scope"
 
 
 def test_referenced_replies_are_bounded_and_failures_are_not_verdicts() -> None:
@@ -401,10 +473,12 @@ def test_device_writer_keeps_position_during_capacity_pressure() -> None:
     claims = devices(spec, "exclusive:remote:lab")
     with patch("os.process_cpu_count", return_value=1):
         pool.acquire("cpu", spec)
+        assert "CPU capacity" in pool.host_blocker(spec)
         pool.enqueue("head", claims)
         with pytest.raises(CapacityError):
             pool.acquire("first", spec, claims, owner="head")
         pool.release("cpu")
+        assert not pool.host_blocker(spec)
         with pytest.raises(DeviceBusyError, match="earlier head"):
             pool.acquire("later", spec, devices(spec, "shared:remote:lab"))
         pool.acquire("first", spec, claims, owner="head")

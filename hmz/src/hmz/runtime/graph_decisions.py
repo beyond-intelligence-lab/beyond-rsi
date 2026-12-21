@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from hmz.runtime.graph import Event, Fields
 
 EXCERPT_LIMIT = 2_000
+_INLINE_LIMIT = 24_576
 
 CONTINUE = (
     "Permission granted to continue within the existing task and graph permissions. "
@@ -47,6 +48,16 @@ def autonomous_reply(answer: str) -> str:
     if _DEFER.search(reply):
         raise ValueError("B deferred an autonomous decision to a human.")
     return reply
+
+
+def settlement_pending(view: Event) -> bool:
+    """A job result can wake B before its assignment records the matching summary."""
+    return any(
+        item["status"] == "running"
+        and view["jobs"][item["job"]]["status"]
+        in {"worked", "verified", "rejected", "failed"}
+        for item in view["queue"].values()
+    )
 
 
 def closeout_review(view: Event) -> Event:
@@ -83,6 +94,33 @@ def closeout_review(view: Event) -> Event:
     }
 
 
+def blocker_review(events: list[Event], view: Event) -> str:
+    """Recheck references against original events, not a previous planner's summary."""
+    latest = {job["visit"]: jid for jid, job in view["jobs"].items()}
+    sources = [*reversed(view["run"]["guidance"]), view["run"]["message"]]
+    previous = next((e for e in reversed(events) if e["kind"] == "ended"), None)
+    if previous:
+        sources.append(previous["data"].get("error", ""))
+    for event in reversed(events):
+        if event["kind"] == "explore":
+            break
+        data = event["data"]
+        if event["kind"] not in {"finished", "failed"}:
+            continue
+        jid = data["job"]
+        job = view["jobs"][jid]
+        if latest[job["visit"]] != jid:
+            continue
+        if job.get("outcome") in {"blocked", "partial"} or job["status"] in {
+            "failed",
+            "rejected",
+        }:
+            sources.append(
+                " ".join((jid, data.get("reason", ""), data.get("answer", "")))
+            )
+    return evidence(events, view, {"text": " ".join(sources)}, direct_only=True)
+
+
 def evidence(
     events: list[Event], state: Event, question: Fields, *, direct_only: bool = False
 ) -> str:
@@ -105,16 +143,29 @@ def evidence(
                     direct.append(jid)
             elif job["visit"] in refs:
                 nearby.append(jid)
-    selected = (direct + nearby)[:8]
+    selected = direct + nearby[: max(0, 8 - len(direct))]
     if not selected:
         return "[]"
-    related = [event for event in events if event["data"].get("job") in selected]
+    wanted = set(selected)
+    related = [event for event in events if event["data"].get("job") in wanted]
     hints = {item["job"]: item["change"] for item in reconciliation(related, state)}
     rows: list[Event] = []
-    remaining = 24_576
     results = {
         e["data"]["job"]: e for e in related if e["kind"] in {"finished", "failed"}
     }
+    # Reserve a preview for every reply, then fit as many complete records as possible.
+    lengths = {
+        jid: len(results[jid]["data"].get("answer", ""))
+        for jid in direct
+        if jid in results
+    }
+    preview = min(EXCERPT_LIMIT, _INLINE_LIMIT // max(1, len(lengths)))
+    limits = {jid: min(length, preview) for jid, length in lengths.items()}
+    remaining = _INLINE_LIMIT - sum(limits.values())
+    for jid in sorted(lengths, key=lengths.__getitem__):
+        extra = min(remaining, min(8192, lengths[jid]) - limits[jid])
+        limits[jid] += extra
+        remaining -= extra
     for jid in selected:
         if jid not in results:
             continue
@@ -127,9 +178,7 @@ def evidence(
             verdicts = [] if failed else parse_reply(answer).verdicts
         except (ValueError, RecursionError):
             verdicts = []
-        limit = min(8192, remaining) if jid in direct else EXCERPT_LIMIT
-        if jid in direct:
-            remaining -= min(limit, len(answer))
+        limit = limits.get(jid, EXCERPT_LIMIT)
         rows.append(
             {
                 "job": jid,

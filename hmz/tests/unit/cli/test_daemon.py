@@ -20,7 +20,58 @@ import hmz.reach
 import hmz.reach.local
 import hmz.sdk.running
 import hmz.where
+from hmz.cli import beyond
 from hmz.cli.daemon import daemon
+
+
+def test_restart_reconnects_after_lost_hello_without_repeating_drain() -> None:
+    from hmz.rpc import Closed
+
+    lost = OSError()
+    lost.__cause__ = RuntimeError()
+    lost.__cause__.__cause__ = Closed()
+    replacement = mock.MagicMock()
+    replacement.__enter__.return_value.hosts.daemon_status.return_value = {
+        "pid": 2,
+        "mode": "on-demand",
+        "state": "running",
+        "graphs": [],
+        "jobs": 0,
+    }
+    with (
+        mock.patch("hmz.reach.dial"),
+        mock.patch("hmz.sdk.client.Client.over") as over,
+        mock.patch("hmz.where.at"),
+        mock.patch("hmz.where.held", return_value={}),
+        mock.patch("hmz.sdk.client.Client.local", side_effect=[lost, replacement]),
+    ):
+        old = over.return_value.__enter__.return_value
+        old.hosts.drain.return_value = {
+            "pid": 1,
+            "mode": "on-demand",
+            "state": "draining",
+            "graphs": [],
+            "jobs": 0,
+        }
+        assert beyond.main(["daemon", "restart"]) == 0
+        old.hosts.drain.assert_called_once()
+
+
+def test_restart_does_not_replace_an_older_daemon(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from hmz.sdk import Refused
+
+    with (
+        mock.patch("hmz.reach.dial"),
+        mock.patch("hmz.sdk.client.Client.over") as over,
+        mock.patch("hmz.sdk.client.Client.local") as start,
+    ):
+        client = over.return_value.__enter__.return_value
+        client.hosts.drain.side_effect = Refused("missing method", code=-32601)
+        assert beyond.main(["daemon", "restart"]) == 1
+        start.assert_not_called()
+        assert "does not support lifecycle management" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -28,6 +79,9 @@ from hmz.cli.daemon import daemon
     [
         [],
         ["nothing"],
+        ["status"],
+        ["stop"],
+        ["restart"],
         ["connect"],
         ["serve", "--listen", "unix:"],
         ["pair"],

@@ -330,6 +330,16 @@ class Pool:
                 "HMZ_DEVICE_SOCKET": address,
             }
 
+    def host_blocker(self, spec: Fields) -> str:
+        """Check one more job's CPU and RAM without reserving a slot."""
+        if spec:
+            with self._lock:
+                try:
+                    self._capacity(spec)
+                except ValueError as error:
+                    return str(error)
+        return ""
+
     def _capacity(self, spec: Fields) -> None:
         held = self._held.values()
         cores = os.process_cpu_count() or 1

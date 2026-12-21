@@ -17,17 +17,21 @@ import socket
 import stat
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from hmz import where
+from hmz.cli import beyond
 from hmz.reach import SocketPipe, dial
 from hmz.reach.local import running, start
 from hmz.rpc import PROTOCOL, Closed, Code, Peer, RpcError, hello
 from hmz.trust import psk
 from hmz.trust.secrets import Secret, Secrets, generate
 from tests.integration import doubles_ssh
+from tests.integration.doubles_core import AGENT, install
 from tests.integration.doubles_daemon import (
     WAITS,
     hosting,
@@ -39,7 +43,6 @@ from tests.integration.doubles_daemon import (
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
-    from pathlib import Path
 
     from hmz.daemon.private import Private
     from hmz.rpc import Call
@@ -202,6 +205,81 @@ def refused(line: bytes) -> bool:
         one.close()
 
 
+def test_on_demand_daemon_lifecycle(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for action in ("status", "stop"):
+        assert beyond.main(["daemon", action]) == 0
+        assert "stopped" in capsys.readouterr().out
+        assert not where.held(where.at())
+    assert beyond.main(["daemon", "restart"]) == 0
+    pid = where.held(where.at())["pid"]
+    assert f"pid {pid}" in capsys.readouterr().out
+    assert beyond.main(["daemon", "status"]) == 0
+    assert "on-demand" in capsys.readouterr().out
+    assert beyond.main(["daemon", "stop"]) == 0
+    assert not where.held(where.at())
+    with served(workspace.parent) as service:
+        assert beyond.main(["daemon", "restart"]) == 1
+        assert "service manager" in capsys.readouterr().err
+        assert where.held(where.at())["pid"] == service.pid
+
+
+def test_restart_drains_graph_before_replacing_daemon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            r"""def answer(said):
+    if said.startswith("Graph exploration"):
+        queue = json.loads(said.split("State:\n")[1])["queue"]
+        if len(queue) < 2:
+            return json.dumps(dict(op="work", params=dict(
+                visit="V1", lock="V1", task="hold job")))
+        return '{"op":"wait"}'
+    if said.startswith("hold job"):
+        import time
+        for _ in range(600):
+            if pathlib.Path("release").exists():
+                return "finished during drain"
+            time.sleep(0.05)
+        return "timed out"
+""",
+        )
+    )
+    with hosting(), ThreadPoolExecutor(max_workers=1) as pool:
+        start()
+        client = local()
+        pid = client.call("daemon.status")["pid"]
+        client.call("graph.init", graph="test", repo=str(repo))
+        visit = client.call("graph.visit", graph="test", node="one", goal="test")
+        client.call("graph.explore", graph="test", agent=AGENT, message="start")
+        assert until(
+            lambda: len(client.call("graph.status", graph="test")["queue"]) == 2
+        )
+        restart = pool.submit(beyond.main, ["daemon", "restart"])
+        try:
+            assert until(lambda: client.call("daemon.status")["state"] == "draining")
+            assert client.call("daemon.status")["jobs"] == 1
+            with pytest.raises(RpcError, match="draining"):
+                client.call("graph.explore", graph="other", agent=AGENT, message="new")
+            assert not restart.done()
+        finally:
+            (Path(visit["path"]) / "release").touch()
+        assert restart.result(timeout=30) == 0
+        replacement = local()
+        assert replacement.call("daemon.status")["pid"] != pid
+        state = replacement.call("graph.status", graph="test")
+        assert state["run"]["status"] == "stopped"
+        results = list(state["queue"].values())
+        assert sorted(t["status"] for t in results) == ["cancelled", "worked"]
+        assert any(t.get("summary") == "finished during drain" for t in results)
+        assert len(state["jobs"]) == 1
+
+
 def test_a_session_says_hello_first_and_is_local_on_the_socket(
     workspace: Path,
 ) -> None:
@@ -349,6 +427,11 @@ def test_the_daemon_secures_a_client_carried_to_its_ingress_socket_as_its_secret
     assert stat.S_IMODE(taken.stat().st_mode) == 0o600
 
     afar = handed(made["secret"])
+
+    for method in ("daemon.status", "daemon.drain"):
+        with pytest.raises(RpcError) as denied:
+            afar.call(method)
+        assert denied.value.code == Code.FORBIDDEN
 
     with pytest.raises(RpcError) as untrusted:
         afar.call("secrets.list")

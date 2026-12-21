@@ -247,6 +247,20 @@ hmz web [--port PORT] [--origin ORIGIN] [--no-open] [--attached]
 
 A browser opens automatically on macOS, or when `DISPLAY` or `WAYLAND_DISPLAY` is set. SIGINT, SIGTERM or SIGHUP stops the server with exit 0 without stopping any epics. Exits 1 if the page cannot be served. See [The browser page](/user/web).
 
+## beyond daemon
+
+```text
+beyond daemon status
+beyond daemon stop
+beyond daemon restart
+```
+
+| Subcommand | What it does |
+| --- | --- |
+| `status` | Reports whether the local daemon is running, draining or stopped, with its PID, mode, active explorations and graph job count when available. Never starts one. |
+| `stop` | Stops planning across all graphs on the local on-demand daemon, cancels queued assignments and waits for started jobs to finish before shutdown. Does nothing if stopped. A subsequent client can start a daemon again. |
+| `restart` | Drains as `stop` does, starts the on-demand daemon with the current installation and checks that it answers. Starts one if stopped. Neither command replays explorations or replaces a foreground or service-managed `serve` process. |
+
 ## hmz daemon
 
 ```text

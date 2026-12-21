@@ -40,6 +40,8 @@ INTERNAL = {"runners.hello"}
 
 #: The methods no declared command calls, and why none does.
 UNTYPED = {
+    "daemon.status": "beyond daemon status uses the standalone parser to avoid auto-start",
+    "daemon.drain": "beyond daemon stop and restart use the same no-start connection",
     "graph.doctor": "the standalone `beyond doctor` checks the graph sandbox before a session",
     "flows.parse": (
         "reads one `-a` or `-e` as a run reads it, for a frontend's role forms and the SDK's "

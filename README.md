@@ -204,6 +204,9 @@ text tree.
 
 A *node* is a hypothesis or independent goal. A *visit* is one attempt at it,
 which can involve several jobs. A *path* records why another approach is worth trying.
+The [built-in guide](hmz/src/hmz/model/graph_guides.py) gives agents these
+definitions even in an empty repository. Use `work` for intermediate checks:
+a passing `verify` seals the visit.
 
 For open-ended goals, B considers 2-4 distinct hypotheses at the outset.
 This is guidance, not a quota. Independent paths can start before the first
@@ -212,6 +215,15 @@ resources. They share evaluation criteria, tools and baselines. B shifts
 effort as evidence comes in and favors on-demand leases when a worker
 alternates between preparation and device use.
 
+When useful, B aims for 3-5 independent workers, subject to your instructions,
+resource limits and locks. A can report opportunities without dispatching work.
+B sends the planning rules at the start of each exploration. In a continuing
+session with context counters, subsequent turns send only changed graph rows.
+A session change or observed context shrink restores the full briefing and
+state. Finalization always uses the full state.
+
+After a job finishes, B waits for its queue summary before planning again.
+If a result arrives while B is deciding to stop, B reviews it first.
 When the queue is idle, B reviews this run's work outcomes by visit, formal
 verification results and deferred paths before stopping. A blocked experiment
 is not a negative result, and a successful job is not a verified visit.
@@ -382,6 +394,16 @@ research. Start by asking:
 
 > What changed since I left? Summarize new evidence, outstanding decisions
 > and remaining budget. Don't start new work yet.
+
+### Manage the local daemon
+
+`beyond daemon status` reports activity without starting a daemon.
+`beyond daemon stop` stops planning across **all local graphs**, cancels queued
+assignments and waits for started jobs to save their results. Another client
+can start the daemon again. `beyond daemon restart` drains the same way, then
+starts the installed version and checks that it answers. Neither command
+replays explorations. Manage foreground and service daemons through their
+original launcher.
 
 ## Contributing
 
