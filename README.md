@@ -1,12 +1,87 @@
 # Beyond-RSI
 
-Beyond-RSI lets you explore several ways to improve a Git project, compare
-the evidence, and choose which change becomes the next baseline.
+Beyond-RSI is a graph-based research system for large-scale RSI fan-out.
+It turns one recursive self-improvement goal into parallel experiments,
+compares their results, and lets you choose which verified change becomes
+the next baseline.
 
-You talk to **Agent A** in the `beyond` console. A explains the research
-graph and proposes actions for you to confirm. **Agent B** coordinates
-experiments in the background. Workers try changes in separate Git
-worktrees, and independent verifiers check frozen copies of the code.
+## Architecture
+
+### 1. People, agents and the research graph
+
+You set the goal with **Agent A**. After you confirm the plan, **Agent B**
+chooses which paths to explore and assigns jobs to workers and verifiers.
+Agents run jobs on **visits**, not on nodes directly.
+
+```mermaid
+flowchart TD
+    U["You"] <-->|Goals, evidence and approvals| A["Agent A · Console"]
+    A -->|Confirmed plan| B["Agent B · Conductor"]
+    subgraph G["Research graph"]
+        V1["V1 · Baseline visit"]
+        V1 -->|E1 · Selected| N1["Node · Kernel fusion"]
+        V1 -.->|E3 · Deferred| N2["Node · Batching"]
+        N1 --> V2["V2 · First attempt"]
+        N1 --> V5["V5 · Later attempt"]
+    end
+    B -->|Selects paths and creates visits| G
+    G -->|Progress and decisions| A
+    V2 --> J1["Work job · Worker agent"]
+    V2 --> J2["Verification job · Verifier agent"]
+    V5 --> J3["Work job · Another worker"]
+    J2 -->|Verdict guides next step| B
+```
+
+A **node** names a research direction. An **edge** records why it is worth
+trying and whether it was selected, deferred or rejected. A deferred edge
+can remain in the graph without starting a job.
+
+A **visit** is one attempt at a node. Here, V2 and V5 try kernel fusion
+independently. Each has its own worktree and can accumulate multiple jobs.
+Each job gets a fresh agent session. Workers on V2 share its worktree;
+once they finish, a verifier checks a frozen copy in a separate checkout.
+The job results stay with V2 even after those sessions end.
+
+### 2. Agents, tools and persistent state
+
+```mermaid
+flowchart TD
+    S["Skills · Device scheduling"] -.->|Guide planning| B["Agent B"]
+    B --> Q["Scheduler · Work locks and device leases"]
+    Q --> W["Worker agent"]
+    Q --> V["Verifier agent"]
+    W -->|Edits| D["Visit worktree"]
+    D -->|Snapshot after work| C["Frozen Git commit"]
+    V -->|Checks read-only| C
+    W & V -->|Run| T["Project tools · Tests and benchmarks"]
+    subgraph P["Persistent local state"]
+        H["Graph history<br/>Paths, jobs, decisions and evidence"]
+        R["Git branch<br/>Shared code, docs and tools"]
+        M["Console memory<br/>Recent context and pending notices"]
+    end
+    W & V -->|Reports and verdicts| H
+    C -->|Verified and published by you| R
+    H -->|Previous results| B
+    A["Agent A"] <-->|Save and resume| M
+    H -->|Progress| A
+```
+
+**Git preserves the work.** A visit starts from the shared branch by
+default. Publishing a verified commit makes its code, documentation and
+tools available to future visits. An unpublished candidate can also seed
+a new visit without moving the shared branch. For a completed, idle visit,
+you can ask A to archive the worktree as a compressed patch and restore
+its files later.
+
+**Local history preserves the evidence for each path.** The graph
+records proposals, decisions, job reports and verification results separately
+from Git. B can use that evidence even when a candidate was never published.
+Locks and device leases end with the work; they are not permanent reservations.
+
+**The workspace points to the graph.** An explicit workspace stores a
+`.beyond.json` file that identifies the graph. The history and A's console
+memory stay in local state, not in that file. Reopening the workspace
+reconnects you to those records without rerunning experiments.
 
 ## Install
 
