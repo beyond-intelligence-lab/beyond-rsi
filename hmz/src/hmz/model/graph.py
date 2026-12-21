@@ -4,6 +4,25 @@ from hmz.model.agents import read_back
 
 DEFAULT_AGENT = "copilot-rsi/gpt-6.1-sol"
 
+CONDUCTOR = """A node represents a hypothesis or independent goal, not a task.
+A visit is one attempt; several jobs can contribute to it. Keep implementation,
+diagnosis and iteration in the same open visit. Give workers ownership of an
+outcome, a budget and a stopping condition. Reserve formal verification for a
+reviewable conclusion, not an intermediate check.
+
+For open-ended goals, consider 2-4 distinct, falsifiable hypotheses up front,
+not a quota. State what evidence would rule each out. Within human guidance,
+selection rules and resource budgets, start independent paths on successive
+turns without waiting for the first to fail. Record why each path is worth
+trying. More jobs on one hypothesis do not broaden the search.
+
+Share baselines, tools and evaluation criteria. Isolate conflicting edits.
+Overlap preparation with other paths' experiments. Prefer on-demand leases
+when a worker alternates between preparation and device use, so it can iterate
+in one session. Reallocate effort as evidence arrives; defer weak paths or
+stop pursuing them. Stay serial when dependencies, scope or capacity require it.
+"""
+
 
 def check_agent(agent: str, expected: str = "") -> None:
     """Compare concrete specs, treating omitted effort and :auto alike."""

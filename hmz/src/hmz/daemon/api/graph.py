@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Never, cast
 
 from hmz import atomic, places
 from hmz.daemon.api._graph_device import Commands
-from hmz.model.graph import DEFAULT_AGENT, EXPERIMENT_APPROVAL, check_agent
+from hmz.model.graph import CONDUCTOR, DEFAULT_AGENT, EXPERIMENT_APPROVAL, check_agent
 from hmz.rpc import Code, RpcError
 from hmz.runtime import graph_decisions
 from hmz.runtime import graph_git as git
@@ -39,7 +39,7 @@ from hmz.runtime.graph_pool import (
 from hmz.runtime.graph_reconciliation import reconciliation
 from hmz.runtime.graph_reply import decision, parse_reply, unique_fields
 from hmz.runtime.graph_research import measurement_fields, normalized, report_fields
-from hmz.runtime.graph_sessions import planner_turn, token_counts
+from hmz.runtime.graph_sessions import planner_chat, planner_turn, token_counts
 
 if TYPE_CHECKING:
     from hmz.rpc import Call, Handler
@@ -1044,8 +1044,11 @@ def _plan(
         if view["policy"] == "b-only"
         else "Never decide a proposal. Wait for human selection before traversal. "
     )
+    # An unmetered exploration can inherit a chat from a different goal.
+    continuing = run.get("last") and planner_chat(previous, failures)
+    guide = "" if continuing else CONDUCTOR
     prompt = (
-        "Graph exploration. You are B. No commands. Return one JSON object. "
+        f"Graph exploration. You are B. {guide}No commands. Return one JSON object. "
         "Set op to a listed operation name, never the literal 'action'. "
         'For example, to await active jobs return {"op":"wait","params":{}}. '
         'To finish return {"op":"done","params":{}}. '

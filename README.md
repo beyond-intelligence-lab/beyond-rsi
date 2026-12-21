@@ -191,7 +191,16 @@ The default exploration budget is 100 planning decisions, not 100 experiments.
 
 ### How a research graph grows
 
-A *visit* is one experiment. A *path* is an idea for what to try next.
+A *node* is a hypothesis or independent goal. A *visit* is one attempt at it,
+which can involve several jobs. A *path* records why another approach is worth trying.
+
+For open-ended goals, B considers 2-4 distinct hypotheses at the outset.
+This is guidance, not a quota. Independent paths can start before the first
+one finishes, subject to your instructions, path approvals and available
+resources. They share evaluation criteria, tools and baselines. B shifts
+effort as evidence comes in and favors on-demand leases when a worker
+alternates between preparation and device use.
+
 In this example, solid arrows between visits show paths that were tried.
 The dotted path is still just an idea. The timings are illustrative.
 

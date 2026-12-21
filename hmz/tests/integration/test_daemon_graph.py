@@ -265,6 +265,9 @@ def test_graph(
     if said.startswith("Graph exploration"):
         assert "Default to approval" in said and "device-locks" in said
         view = json.loads(said.split("State:\\n")[1])
+        if not view["run"]["steps"]:
+            assert "distinct, falsifiable hypotheses" in said.split("State:\\n")[0]
+            assert "Prefer on-demand leases" in said
         if view["run"]["message"] == "choose path":
             if not view["run"]["steps"]:
                 return '{"op":"wait"}'

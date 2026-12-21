@@ -106,6 +106,13 @@ def converse(
     return answer, chat
 
 
+def planner_chat(previous: dict[str, str], failures: int) -> str:
+    """Return the chat that will receive the next plan, or empty for a fresh one."""
+    if previous.get("op") == "invalid" and failures in {0, _RESET_AFTER}:
+        return ""
+    return previous.get("chat", "")
+
+
 def planner_turn(
     client: Client,
     repo: str,
@@ -115,11 +122,10 @@ def planner_turn(
     failures: int,
 ) -> tuple[str, str]:
     """Rotate a rejected session after two errors or when starting over."""
-    chat = previous.get("chat", "")
-    if chat and previous.get("op") == "invalid" and failures in {0, _RESET_AFTER}:
+    chat = planner_chat(previous, failures)
+    if not chat and previous.get("chat"):
         with contextlib.suppress(ValueError, OSError, RuntimeError):
-            client.chats.rest(chat)
-        chat = ""
+            client.chats.rest(previous["chat"])
     return converse(client, repo, agent, prompt, chat)
 
 
