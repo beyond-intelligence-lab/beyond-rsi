@@ -7,7 +7,9 @@ import hashlib
 import json
 import re
 import sys
+import time
 from pathlib import Path
+from typing import Any
 
 from hmz import atomic, places
 from hmz.cli import graph_console
@@ -131,10 +133,86 @@ def _open(call: Call, home: Path) -> dict[str, str]:
     return binding
 
 
+def _status(info: dict[str, Any]) -> None:
+    graphs = ", ".join(info["graphs"]) or "none"
+    print(
+        f"beyond daemon: {info['state']} (pid {info['pid']}, {info['mode']}); "
+        f"explorations: {graphs}; active graph jobs: {info['jobs']}",
+        flush=True,
+    )
+
+
+def _daemon(argv: list[str]) -> int:
+    from hmz import where
+    from hmz.reach import dial
+    from hmz.rpc import Closed
+    from hmz.sdk.client import Client
+
+    parser = argparse.ArgumentParser(prog="beyond daemon", allow_abbrev=False)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("status", help="inspect the local daemon without starting it")
+    commands.add_parser(
+        "stop", help="drain all local graphs and stop the on-demand daemon"
+    )
+    commands.add_parser("restart", help="drain and reload the on-demand daemon")
+    action = parser.parse_args(argv).action
+    try:
+        pipe = dial("unix:")
+    except (FileNotFoundError, ConnectionRefusedError):
+        if action != "restart":
+            print("beyond daemon: stopped")
+            return 0
+    else:
+        with Client.over(pipe, kind="cli") as client:
+            if action == "status":
+                _status(client.hosts.daemon_status())
+                return 0
+            info = client.hosts.drain()
+        _status(info)
+        at = where.at()
+        while where.held(at).get("pid") == info["pid"]:
+            time.sleep(0.2)
+        if action == "stop":
+            print("beyond daemon: stopped")
+            return 0
+    try:
+        replacement = Client.local(kind="cli")
+    except OSError as error:
+        # Retry a lost hello once, never the drain or a protocol refusal.
+        if not isinstance(getattr(error.__cause__, "__cause__", None), Closed):
+            raise
+        replacement = Client.local(kind="cli")
+    with replacement as client:
+        ready = client.hosts.daemon_status()
+    if ready["state"] != "running" or ready["mode"] != "on-demand":
+        raise Refused("No replacement on-demand daemon is ready.")
+    _status(ready)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Start A in a new or existing research workspace."""
+    """Manage the local daemon or start A in a research workspace."""
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ["daemon"]:
+        try:
+            return _daemon(argv[1:])
+        except (OSError, Refused) as error:
+            message = (
+                "This daemon does not support lifecycle management. "
+                "Finish active work and stop it through its original launcher."
+                if isinstance(error, Refused) and error.code == Code.METHOD_NOT_FOUND
+                else str(error)
+            )
+            print(f"beyond daemon: {message}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            return 130
     parser = argparse.ArgumentParser(
-        prog="beyond", description=__doc__, allow_abbrev=False
+        prog="beyond",
+        description=__doc__,
+        allow_abbrev=False,
+        epilog="Manage the local daemon: beyond daemon {status,stop,restart}",
     )
     parser.add_argument(
         "--repo", type=Path, metavar="DIR", help="Git root (default: current directory)"

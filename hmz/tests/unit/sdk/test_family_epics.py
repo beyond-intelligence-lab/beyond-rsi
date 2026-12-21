@@ -270,6 +270,8 @@ def test_the_two_families_name_every_method_of_theirs() -> None:
     assert len(Epics.METHODS) == 16
     assert all(method.startswith("epic.") for method in Epics.METHODS)
     assert Hosts.METHODS == (
+        "daemon.status",
+        "daemon.drain",
         "hosts.list",
         "hosts.running",
         "hosts.open",

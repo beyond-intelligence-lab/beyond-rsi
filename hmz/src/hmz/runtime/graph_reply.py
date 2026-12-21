@@ -91,6 +91,13 @@ def parse_reply(answer: str | Reply) -> Reply:
         if not match:
             continue
         if marker:
+            if {marker[1], match[1]} == {"RESULT", "ASK"}:
+                raise ValueError(
+                    "Expected one record. Conflicting HMZ_RESULT and HMZ_ASK. "
+                    "Inspect the retained reply "
+                    "without repeating work. Return only a report with reason and "
+                    "checkpoint if blocked, or only a question if a decision is needed."
+                )
             raise ValueError("Expected one question, answer, report or measurement.")
         kind, first = match[1], line[match.end() :]
         if kind in {"RESULT", "MEASURE"} and _FENCE.fullmatch(first):

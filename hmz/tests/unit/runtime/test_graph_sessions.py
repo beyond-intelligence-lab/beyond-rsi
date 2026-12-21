@@ -1,10 +1,78 @@
 """Native context ownership is independent of token telemetry."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from hmz.runtime.graph_sessions import converse, planner_turn
+from hmz.runtime.graph_sessions import PlannerContext, converse, planner_turn
+
+
+def test_planner_prepend_and_refresh_on_compaction_or_session_change() -> None:
+    client = MagicMock()
+    chats = client.chats
+    chats.get.return_value.agent = "copilot-rsi/test"
+    chats.get.return_value.permission = "read-only"
+    chats.start.return_value.chat = "first"
+    turn = chats.follow.return_value
+    turn.done, turn.failed = True, ""
+    turn.wait.return_value = "answer"
+    chats.ask.return_value = turn
+    context = PlannerContext()
+    previous: dict[str, str] = {}
+    meter = MagicMock()
+
+    def send(revision: int, used: int, ident: str = "one", failures: int = 0) -> str:
+        chats.get.return_value.said = {"sessions": [{"ident": ident}]}
+        meter.read.return_value = {"context": {"used": used}, "compact": True}
+        state = {
+            "revision": revision,
+            "run": {"status": "running", "guidance": [str(revision)]},
+            "jobs": {"J1": {"status": "worked"}, "J2": {"status": str(revision)}},
+            "queue": {},
+            "visits": {},
+            "nodes": {},
+            "edges": {},
+            "questions": {},
+        }
+        chats.ask.reset_mock()
+        if failures:
+            previous["op"] = "invalid"
+        with patch("hmz.runtime.graph_sessions.ADAPTERS", {"Copilot": meter}):
+            _, chat = planner_turn(
+                client,
+                "/repo",
+                "copilot-rsi/test",
+                "Current policy. ",
+                previous,
+                failures,
+                context=context,
+                prefix="Principles. ",
+                state=state,
+            )
+        previous.update(chat=chat, op="wait")
+        sent = chats.ask if chats.ask.called else chats.start
+        return sent.call_args.args[1]
+
+    first = send(1, 500)
+    assert first.startswith("Principles. Current policy.")
+    assert "J1" in first
+    warm = send(2, 500)
+    assert warm.startswith("Current policy.")
+    delta = json.loads(warm.split("State:\n")[1])
+    assert delta["since_revision"] == 1
+    assert delta["jobs"] == {"J2": {"status": "2"}}
+    assert delta["run"]["guidance"] == ["2"]
+    for full in (send(3, 120), send(4, 200, "two", 1)):
+        assert full.startswith("Principles.")
+        assert "J1" in full
+        assert "since_revision" not in full
+    chats.start.return_value.chat = "replacement"
+    assert send(5, 300, "two", 2).startswith("Principles.")
+    assert send(6, 0, "two").startswith("Principles.")
+    unmetered = send(7, 0, "two")
+    assert unmetered.startswith("Current policy.")
+    assert "J1" in unmetered
 
 
 def test_graph_reports_the_provider_failure_instead_of_an_empty_reply() -> None:

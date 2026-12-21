@@ -58,6 +58,8 @@ class Hosts(Family):
     """The hosts a daemon holds epics and chats in."""
 
     METHODS: ClassVar = (
+        "daemon.status",
+        "daemon.drain",
         "hosts.list",
         "hosts.running",
         "hosts.open",
@@ -65,6 +67,14 @@ class Hosts(Family):
         "hosts.detach",
         "hosts.stop",
     )
+
+    def daemon_status(self) -> dict[str, Any]:
+        """Inspect the local daemon holding these hosts."""
+        return self._call("daemon.status")
+
+    def drain(self) -> dict[str, Any]:
+        """Request local graph drainage and release of the hosts. Ends this session."""
+        return self._call("daemon.drain")
 
     def list(self) -> list[Host]:
         """Every host taken on, in the order they were."""

@@ -260,6 +260,11 @@ class _Methods:
             "device": session.device,
         }
 
+    def lifecycle(self, call: Call) -> dict[str, Any]:
+        if not _local(self._router.session(call)):
+            raise _refused(403, "Daemon management requires the local socket.")
+        return self._router.lifecycle(call)
+
     def runners_hello(self, call: Call) -> dict[str, Any]:
         """Takes the session on as the link of the runner that said it.
 
@@ -837,6 +842,8 @@ class _Methods:
         return {
             **aichan.served(self._router),
             "session.hello": self.hello,
+            "daemon.status": self.lifecycle,
+            "daemon.drain": self.lifecycle,
             "secrets.list": self.secrets_list,
             "secrets.generate": self.secrets_generate,
             "secrets.rotate": self.secrets_rotate,

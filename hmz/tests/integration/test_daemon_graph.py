@@ -228,6 +228,9 @@ def test_graph(
         fake.read_text().replace(
             '    if said.startswith("fail: "):',
             """    if said.startswith(("hello", "check docs")):
+        assert "A visit is one attempt" in said
+        assert ("## Worker:" in said) == said.startswith("hello")
+        assert ("## Verifier:" in said) == said.startswith("check docs")
         assert "sole internal device coordination" in said
         assert os.environ["OMP_NUM_THREADS"] == "1"
         assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
@@ -244,6 +247,7 @@ def test_graph(
             finding="memory bound",evidence="trace #7",metrics={"ms":12.5},
             proposals=[proposal,dict(proposal,target=" FUSION ")]))
     if said.startswith("Graph decision"):
+        assert "A visit is one attempt" in said
         assert "Default to approval" in said and "traceable" in said
         assert "proof of non-interference" in said
         if "Which precision?\\nFor the baseline only." in said:
@@ -264,12 +268,19 @@ def test_graph(
             return json.dumps({"view":"/graph"})
         return json.dumps({"text":"confirm","actions":[{"op":"pause","params":{}}]})
     if said.startswith("Graph exploration"):
+        assert "A visit is one attempt" in said
+        assert "distinct, falsifiable hypotheses" in said.split("State:\\n")[0]
+        assert "Prefer on-demand leases" in said
+        assert "Use work for interim review" in said
         assert "Default to approval" in said and "device-locks" in said
         view = json.loads(said.split("State:\\n")[1])
         if not view["run"]["steps"]:
             assert "distinct, falsifiable hypotheses" in said.split("State:\\n")[0]
             assert "Prefer on-demand leases" in said
         if view["run"]["message"] == "choose path":
+            pending = view["parallelism"]["selected_without_visit"]
+            assert any(view["edges"][e]["target"] == "child" for e in pending) == (
+                not view["undecided"])
             if not view["run"]["steps"]:
                 return '{"op":"wait"}'
             if not view["run"]["last"].get("error"):
@@ -405,6 +416,8 @@ def test_graph(
     assert (next_visit / "tools/test.py").read_text() == "print(42)"
     (next_visit / "docs/memory.md").write_text("unpublished")
     shared = run("work", "V3", AGENT, "hello")["answer"]
+    assert '"visit": "V3", "node": "base", "goal": "measure again"' in shared
+    assert "Only propose distinct alternatives" in shared
     assert "worker template" in shared
     assert "approved knowledge" in shared
     assert "tools/test.py" in shared
@@ -700,6 +713,7 @@ def test_exploration_budgets_and_stop(
         if view["run"]["message"] == "meter" and view["run"]["guidance"]:
             return '{"op":"work","params":{"visit":"V1","task":"over budget"}}'
         if view["run"]["status"] == "finalizing":
+            assert "Report conclusions by direction" in said
             if view["run"]["message"] == "stop finalization":
                 import time
                 time.sleep(1)
@@ -937,6 +951,103 @@ def test_gpu_planning_and_cancelled_jobs(
     ]
 
 
+def test_graph_evidence_snapshot_and_mixed_reply_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            """def answer(said):
+    from pathlib import Path
+    if said.startswith("original"):
+        return "first" * 2000 + "scope at the end"
+    if said.startswith("mixed"):
+        return 'HMZ_RESULT: {}\\nHMZ_ASK: Supply J1?'
+    if said.startswith("inspect"):
+        folder = Path(said.split("Current graph evidence directory: ")[1].splitlines()[0])
+        assert not folder.is_relative_to(Path.cwd())
+        assert "scope at the end" not in said
+        assert (folder/"J1.txt").read_text().endswith("scope at the end")
+        failure = (folder/"J2.txt").read_text()
+        assert "Partial reply (inspection only)" in failure
+        assert "Conflicting HMZ_RESULT and HMZ_ASK" in failure
+        assert "Choose exactly one response mode" in said
+        return str(folder)""",
+        )
+    )
+
+    def run(op: str, *args: str) -> Any:
+        assert cli.main(["graph", op, "records", *args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    run("init", str(repo))
+    run("visit", "first", "collect")
+    run("visit", "second", "inspect")
+    run("work", "V1", AGENT, "original")
+    assert cli.main(["graph", "work", "records", "V2", AGENT, "mixed"]) == 1
+    assert "Conflicting HMZ_RESULT" in capsys.readouterr().err
+    assert not run("status")["questions"]
+    folder = Path(run("verify", "V2", AGENT, "inspect J1 and J2")["answer"])
+    assert folder.is_absolute()
+    assert not folder.exists()
+
+
+def test_result_arriving_during_done_gets_a_fresh_closeout_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            '''def answer(said):
+    import time
+    def wait_for(path):
+        for _ in range(300):
+            if path.exists():
+                return
+            time.sleep(0.05)
+        raise TimeoutError(str(path))
+    if said.startswith("Graph exploration"):
+        state = json.loads(said.split("State:\\n")[1])
+        if not state["queue"]:
+            return '{"op":"work","params":{"visit":"V1","task":"late result"}}'
+        if not state.get("closeout_review"):
+            (own / "planning").touch()
+            wait_for(own / "release-plan")
+        else:
+            item, = state["queue"].values()
+            assert item["summary"] == "late evidence"
+            assert state["closeout_review"]["work_by_visit"]["V1"] == {item["job"]:"unknown"}
+        return '{"op":"done"}'
+    if said.startswith("late result"):
+        wait_for(own / "planning")
+        return "late evidence"''',
+        )
+    )
+
+    def run(op: str, *args: str) -> Any:
+        assert cli.main(["graph", op, "race", *args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    run("init", str(repo))
+    run("visit", "sample", "test")
+    run("explore", AGENT, "review", "--steps", "4")
+    deadline = time.monotonic() + 20
+    while (state := run("status"))["run"]["status"] == "running":
+        if any(t["status"] == "worked" for t in state["queue"].values()):
+            (tmp_path / "claude" / "release-plan").touch()
+        assert time.monotonic() < deadline, state["run"]
+        time.sleep(0.05)
+    assert state["run"]["status"] == "done"
+    assert state["run"]["steps"] == 2
+    assert [
+        e["data"]["op"] for e in run("history")["events"] if e["kind"] == "plan"
+    ] == ["work", "superseded", "done"]
+
+
 def test_blocked_experiment_requires_changed_plan_and_reuses_job_lease(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -957,6 +1068,9 @@ def test_blocked_experiment_requires_changed_plan_and_reuses_job_lease(
                 queue[0]["job"]:"blocked", queue[1]["job"]:"unknown"}
             assert not review["verification_by_visit"]
             return '{"op":"done"}'
+        if queue:
+            assert state["blocker_review"][0]["job"] == queue[0]["job"]
+            assert "invented gate" in state["blocker_review"][0]["reply"]
         task,devices = "smoke","shared:remote:lab"
         if queue and "Unchanged experiment" in state["run"]["last"].get("error",""):
             task,devices = "repair "+queue[0]["checkpoint"],"none"
@@ -1011,6 +1125,15 @@ def test_device_leases_schedule_parallel_branches(
     if said.startswith("Graph exploration"):
         state = json.loads(said.split("State:\\n")[1])
         queue = list(state["queue"].values())
+        parallel = state["parallelism"]
+        assert parallel["selected_without_visit"] == ["E2"]
+        assert set(parallel["idle_candidates"]) == {
+            f"V{i+1}" for i in range(len(queue), 5)}
+        assert set(parallel["queued"]) == {q["id"] for q in queue if q["status"] == "queued"}
+        assert set(parallel["running"]) == {
+            j for j,v in state["jobs"].items() if v["status"] == "running"}
+        assert parallel["waiting_for"] == {
+            q["id"]:q["waiting_for"] for q in queue if q.get("waiting_for")}
         leases = ["shared:remote:lab", "shared:remote:lab", "exclusive:remote:lab",
                   "none", "shared:remote:lab"]
         if len(queue) < len(leases):
@@ -1019,7 +1142,7 @@ def test_device_leases_schedule_parallel_branches(
                 visit=f"V{i+1}",task=f"stage{i}",devices=leases[i])))
         if all(t["status"] == "worked" for t in queue):
             return '{"op":"done"}'
-        return '{"op":"wait"}'
+        return '{"op":"wait","params":{"reason":"waiting for independent work and leases"}}'
     if said.startswith("stage"):
         import time
         assert os.environ["CUDA_VISIBLE_DEVICES"] == ""
@@ -1059,6 +1182,8 @@ def test_device_leases_schedule_parallel_branches(
 
     run("init", str(repo))
     visits = [Path(run("visit", f"node{i}", "parallel")["path"]) for i in range(5)]
+    run("edge", "V1", "original", "defer original path", "deferred")
+    run("edge", "E1", "alternative", "independent follow-up", "selected")
     run("explore", AGENT, "parallel", "--steps", "30")
     deadline = time.monotonic() + 25
     try:
@@ -1105,6 +1230,7 @@ def test_device_leases_schedule_parallel_branches(
         assert time.monotonic() < deadline, state["run"]
         time.sleep(0.1)
     assert state["run"]["status"] == "done"
+    assert state["run"]["steps"] == 6
     assert [j["visit"] for j in state["jobs"].values()][-2:] == ["V3", "V5"]
     verified = run(
         "verify", "V3", AGENT, "verify lease", "--devices", "exclusive:remote:lab"

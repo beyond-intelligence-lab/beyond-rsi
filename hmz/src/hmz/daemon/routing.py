@@ -36,7 +36,7 @@ from hmz import where
 from hmz.trust import psk
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from hmz.daemon.hosts import Hosted
@@ -132,6 +132,8 @@ class Router:
         self._listening = listening
         self._ingress = ingress
         self._kept = kept
+        self._drain_busy: Callable[[], bool] | None = None
+        self._receipts: set[Peer] = set()
         self._lock = threading.Lock()
         #: Held from finding a secret to taking a session on under it, and by whatever closes
         #: the sessions of a secret rotated or revoked: so none is taken on that it misses.
@@ -200,6 +202,35 @@ class Router:
         if session is None:
             raise RpcError(Code.CANCELLED, "The call was cancelled.")
         return session
+
+    def lifecycle(self, call: Call) -> dict[str, Any]:
+        """A drain retires only the machine's on-demand router, never a service."""
+        import importlib
+
+        from hmz.rpc import Code, RpcError
+
+        mode = (
+            "private" if self is not serving else "serve" if self._kept else "on-demand"
+        )
+        drain = call.method == "daemon.drain"
+        if drain and mode != "on-demand":
+            raise RpcError(
+                Code.CONFLICT,
+                "Manage this daemon through its foreground process or service manager.",
+            )
+        graph = importlib.import_module("hmz.daemon.api.graph")
+        result = {"pid": os.getpid(), "mode": mode, **graph.activity(drain=drain)}
+        if drain:
+            # A slow or disconnected caller must not interrupt an accepted drain.
+            with self._lock:
+                self._drain_busy = graph.busy
+                session = self._sessions.get(call.peer)
+                if session is not None:
+                    self._receipts.add(call.peer)
+            if session is not None:
+                call.answer(result)
+                session.out.flush_then_close()
+        return result
 
     # -- the loop
 
@@ -422,9 +453,15 @@ class Router:
         if self._kept:
             return False
         with self._lock:
-            if self._sessions or self._pending:
+            draining = self._drain_busy
+            if draining:
+                if self._receipts:
+                    return False
+            elif self._sessions or self._pending:
                 return False
             waited = time.monotonic() - self._since
+        if draining:
+            return not draining()
         if len(self.hosts):
             return (
                 waited > _LINGER
@@ -698,6 +735,7 @@ class Router:
         with self._lock:
             self._pending.discard(session)
             if session.peer is not None:
+                self._receipts.discard(session.peer)
                 self._sessions.pop(session.peer, None)
             self._since = time.monotonic()
         session.out.close()

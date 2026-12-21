@@ -125,6 +125,43 @@
       "x-hmz-writes": false
     },
     {
+      "name": "daemon.status",
+      "summary": "Inspect the local daemon without starting work.",
+      "description": "Only the local socket, never a scoped link or authenticated network client (403). Lists active graph explorations by graph name and counts started graph jobs.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {"name": "status", "schema": {"$ref": "#/components/schemas/DaemonStatus"}},
+      "errors": [
+        {"$ref": "#/components/errors/InvalidRequest"},
+        {"$ref": "#/components/errors/InvalidParams"},
+        {"$ref": "#/components/errors/InternalError"},
+        {"$ref": "#/components/errors/Cancelled"},
+        {"$ref": "#/components/errors/TooLarge"},
+        {"$ref": "#/components/errors/Forbidden"}
+      ],
+      "x-hmz-reach": {"scope": "never"},
+      "x-hmz-writes": false
+    },
+    {
+      "name": "daemon.drain",
+      "summary": "Gracefully retire this local on-demand daemon.",
+      "description": "Local socket only (403). Refuse serve, including services, and private daemons (409). Idempotently enter draining, return status and close the requesting session. Reject new graph explorations, work, verification and resolutions (400). Stop B and cancel queued work as graph.stop does; preserve device communication and wait for started graph jobs and decisions to settle before closing sessions and releasing the socket. Independent runners remain available for adoption. No automatic graph replay.",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {"name": "status", "schema": {"$ref": "#/components/schemas/DaemonStatus"}},
+      "errors": [
+        {"$ref": "#/components/errors/InvalidRequest"},
+        {"$ref": "#/components/errors/InvalidParams"},
+        {"$ref": "#/components/errors/InternalError"},
+        {"$ref": "#/components/errors/Cancelled"},
+        {"$ref": "#/components/errors/TooLarge"},
+        {"$ref": "#/components/errors/Forbidden"},
+        {"$ref": "#/components/errors/Conflict"}
+      ],
+      "x-hmz-reach": {"scope": "never"},
+      "x-hmz-writes": true
+    },
+    {
       "name": "session.cancel",
       "summary": "Ask the daemon to give up a call (a notification; never answered).",
       "description": "Notification. Asks the daemon to give up the call `id` of this session; the daemon MAY carry it on, and answers a call it gives up -32800. Calls still running when the session closes are cancelled.",
@@ -13390,6 +13427,18 @@
   ],
   "components": {
     "schemas": {
+      "DaemonStatus": {
+        "type": "object",
+        "required": ["pid", "mode", "state", "graphs", "jobs"],
+        "properties": {
+          "pid": {"type": "integer", "minimum": 1},
+          "mode": {"enum": ["on-demand", "serve", "private"]},
+          "state": {"enum": ["running", "draining"]},
+          "graphs": {"type": "array", "items": {"type": "string"}},
+          "jobs": {"type": "integer", "minimum": 0}
+        },
+        "additionalProperties": false
+      },
       "GraphDevices": {
         "type": "string",
         "title": "Job devices, or on-demand for command leases with CUDA hidden between commands. A single shared:gpu:any or exclusive:gpu:any selects one eligible configured GPU by least holders then profile order.",

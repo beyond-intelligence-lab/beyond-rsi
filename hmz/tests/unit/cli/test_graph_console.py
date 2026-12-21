@@ -738,6 +738,7 @@ def test_foreground_keeps_old_unresolved_decisions(tmp_path: Path) -> None:
     ):
         Console(call).line("what needs my approval?")
     prompt = ask.call_args.args[3]
+    assert "Group jobs by approach" in prompt
     assert '"E1"' in prompt
     assert "precision?" in prompt
     assert '"E2"' not in prompt
@@ -771,10 +772,21 @@ def test_idle_delivery_yields_to_foreground(tmp_path: Path) -> None:
         patch("hmz.cli.graph_console.atomic.writes"),
         patch("hmz.cli.graph_console.time.monotonic", return_value=10) as clock,
         patch("hmz.cli.graph_console.threading.Thread") as thread,
+        patch("hmz.sdk.client.Client.local") as local,
+        patch("hmz.cli.graph_console.converse", return_value=("abc", "")) as converse,
+        patch("hmz.cli.graph_console.snapshots", return_value={}),
+        patch("hmz.cli.graph_console.native", return_value=False),
+        patch(
+            "hmz.cli.graph_console.parallel_context",
+            return_value={"running": {"J1": "V1"}},
+        ),
     ):
         console = Console(call)
         call.client.call.return_value = {
-            "events": [{"seq": 3, "kind": "failed", "data": {}}]
+            "events": [{"seq": 3, "kind": "failed", "data": {}}],
+        }
+        local.return_value.__enter__.return_value.call.return_value = {
+            "run": {"status": "running", "last": {"op": "wait", "answer": "needs J1"}},
         }
         clock.return_value = 14.99
         console.tick(typing=False)
@@ -786,8 +798,13 @@ def test_idle_delivery_yields_to_foreground(tmp_path: Path) -> None:
         console.actions = []
         console.tick(typing=False)
         thread.return_value.start.assert_called_once()
-        assert console.report is not None
-        console.report.set_result(("abc", ""))
+        local.assert_not_called()
+        assert all(c.args[0] != "graph.status" for c in call.client.call.call_args_list)
+        worker = thread.call_args.kwargs
+        worker["target"](*worker["args"])
+        assert "Group jobs by approach" in converse.call_args.args[3]
+        assert "needs J1" in converse.call_args.args[3]
+        assert '"J1": "V1"' in converse.call_args.args[3]
         console.tick(typing=True)
         call.answers.assert_not_called()
         console.tick(typing=False)
