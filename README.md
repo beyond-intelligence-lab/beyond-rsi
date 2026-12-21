@@ -355,7 +355,13 @@ one retry. `/pending` distinguishes a failed job without a recorded
 chat from an experiment that ran and failed.
 The next job on a failed visit receives a bounded failure summary and
 partial reply for inspection, not acceptance, along with the previous
-assignment and latest checkpoint when available. Agents can read the same
+assignment and latest checkpoint when available. Name prior jobs in a task
+to supply their recorded replies directly from this graph, without running a
+nested daemon client. Workers, verifiers and B decisions receive up to eight
+referenced jobs (8192 characters per reply, 24576 total for direct references).
+Nearby job excerpts and failure error summaries retain up to 2000 characters each.
+Truncation is explicit; failed turns provide inspection-only partial replies.
+Agents can read the same
 graph's repository, docs, tools, and evidence across visit and verification
 checkouts. Other checkouts can change; verify against the assigned snapshot.
 Workers edit only their own checkout. Use graph records supplied by the

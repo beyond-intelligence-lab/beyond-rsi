@@ -771,6 +771,11 @@ def test_gpu_planning_and_cancelled_jobs(
         assert "Previous failure" in said and "partial_reply_tail" in said
         assert "HMZ_ASK: approve?" not in said and "Operation canceled by user." in said
         return os.environ["CUDA_VISIBLE_DEVICES"]
+    if said.startswith("review records"):
+        assert '"job": "J3"' in said and '"reply": "GPU-a,GPU-b"' in said
+        assert '"partial_reply": "HMZ_ASK: approve?' in said
+        assert '"truncated": false' in said
+        return "checked"
     if said.startswith("experiment"):
         assert "Previous failure" not in said
         import subprocess
@@ -823,6 +828,7 @@ def test_gpu_planning_and_cancelled_jobs(
     assert events[-1]["data"]["answer"].startswith("PASS ")
     assert run("status")["visits"]["V1"]["status"] == "failed"
     assert run("work", "V1", AGENT, "reuse")["answer"] == "GPU-a,GPU-b"
+    assert run("verify", "V2", AGENT, "review records J1/J3")["answer"] == "checked"
     result = run("work", "V1", AGENT, "experiment", "--devices", "on-demand")
     assert result.get("outcome") == "partial", result["answer"]
     job = run("status")["jobs"][result["job"]]

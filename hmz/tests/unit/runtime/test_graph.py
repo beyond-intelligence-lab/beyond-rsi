@@ -52,7 +52,7 @@ def test_legacy_autonomous_question_uses_original_verdict_and_closes_queue() -> 
         visit="V2",
         status="rejected",
         candidate=commit,
-        answer=f"Review\nPASS {commit}",
+        answer=f"Review\nPASS {commit}\n" + "detail " * 200 + "bounded scope",
     )
     add("explore", run="R1", status="running")
     add("visit", visit="V3", node="check", goal="Review evidence")
@@ -75,6 +75,8 @@ def test_legacy_autonomous_question_uses_original_verdict_and_closes_queue() -> 
     [row] = json.loads(evidence(events, state, state["questions"]["Q6"]))
     assert row["verdicts"] == [f"PASS {commit}"]
     assert row["pending_correction"] == "verify"
+    assert row["reply"] == events[3]["data"]["answer"]
+    assert not row["truncated"]
     add("decision", question="Q6", by="B", reply="Verify independently.")
     state = overview(events, project(events), live=False)
     assert state["questions"]["Q6"]["route"] == "closed"
@@ -82,6 +84,45 @@ def test_legacy_autonomous_question_uses_original_verdict_and_closes_queue() -> 
     assert state["visits"]["V3"]["status"] == "ready"
     assert state["jobs"]["J5"]["status"] == "rejected"
     assert state["run"]["status"] == "failed"
+
+
+def test_referenced_replies_are_bounded_and_failures_are_not_verdicts() -> None:
+    events: list[Event] = [
+        {"seq": 1, "kind": "init", "data": {}},
+        {"seq": 2, "kind": "visit", "data": {"visit": "V1", "goal": "Review"}},
+    ]
+    for job in ("J1", "J2", "J3"):
+        data = {"job": job, "visit": "V1", "role": "work", "candidate": ""}
+        events.append({"seq": len(events) + 1, "kind": "started", "data": data})
+        failed = job == "J2"
+        events.append(
+            {
+                "seq": len(events) + 1,
+                "kind": "failed" if failed else "finished",
+                "data": {
+                    **data,
+                    "status": "failed" if failed else "worked",
+                    "answer": "PASS abc" if failed else "x" * 10000,
+                    "error": "cancelled" if failed else "",
+                },
+            }
+        )
+    rows = json.loads(
+        evidence(
+            events, project(events), {"visit": "V1", "text": "J2/J3"}, direct_only=True
+        )
+    )
+    assert [r["job"] for r in rows] == ["J2", "J3"]
+    assert rows[0]["partial_reply"] == "PASS abc"
+    assert not rows[0]["verdicts"]
+    assert rows[1]["truncated"]
+    assert len(rows[1]["reply"]) < 10000
+    nearby = json.loads(
+        evidence(events, project(events), {"visit": "V1", "text": "J2"})
+    )
+    excerpt = next(row for row in nearby if row["job"] == "J3")
+    assert excerpt["reply"] == "x" * 2000
+    assert excerpt["truncated"]
 
 
 @pytest.mark.parametrize("prefix", ["PASS abc", "HMZ_ASK: continue?", "HMZ_RESULT: {}"])

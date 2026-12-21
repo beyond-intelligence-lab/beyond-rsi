@@ -13,6 +13,8 @@ from hmz.runtime.graph_reply import decision, parse_reply
 if TYPE_CHECKING:
     from hmz.runtime.graph import Event, Fields
 
+EXCERPT_LIMIT = 2_000
+
 CONTINUE = (
     "Permission granted to continue within the existing task and graph permissions. "
     "Choose the best supported option yourself. Verify missing evidence independently; "
@@ -47,32 +49,53 @@ def autonomous_reply(answer: str) -> str:
     return reply
 
 
-def evidence(events: list[Event], state: Event, question: Fields) -> str:
-    """Summarize referenced jobs without copying a full transcript into the prompt."""
-    visit = state["visits"][question["visit"]]
-    refs = set(re.findall(r"[JV][1-9][0-9]*", question["text"] + " " + visit["goal"]))
-    refs.add(question["visit"])
-    if visit.get("from_job"):
-        refs.add(visit["from_job"])
+def evidence(
+    events: list[Event], state: Event, question: Fields, *, direct_only: bool = False
+) -> str:
+    """Supply bounded original job replies, never chat transcripts or other graphs."""
+    named = list(dict.fromkeys(re.findall(r"J[1-9][0-9]*", question["text"])))
     jobs: dict[str, Fields] = state["jobs"]
-    direct = [jid for jid in jobs if jid in refs]
-    nearby = [
-        jid for jid, job in jobs.items() if job["visit"] in refs and jid not in refs
-    ]
-    selected = (nearby + direct)[-8:]
+    direct = [jid for jid in named if jid in jobs]
+    nearby: list[str] = []
+    if not direct_only:
+        visit = state["visits"][question["visit"]]
+        refs = set(
+            re.findall(r"[JV][1-9][0-9]*", visit["goal"] + " " + question["text"])
+        )
+        refs.add(question["visit"])
+        if visit.get("from_job"):
+            refs.add(visit["from_job"])
+        for jid, job in reversed(jobs.items()):
+            if jid in refs:
+                if jid not in direct:
+                    direct.append(jid)
+            elif job["visit"] in refs:
+                nearby.append(jid)
+    selected = (direct + nearby)[:8]
+    if not selected:
+        return "[]"
     related = [event for event in events if event["data"].get("job") in selected]
     hints = {item["job"]: item["change"] for item in reconciliation(related, state)}
     rows: list[Event] = []
-    for event in related:
-        data = event["data"]
-        if event["kind"] not in {"finished", "failed"}:
+    remaining = 24_576
+    results = {
+        e["data"]["job"]: e for e in related if e["kind"] in {"finished", "failed"}
+    }
+    for jid in selected:
+        if jid not in results:
             continue
-        jid = data["job"]
+        event = results[jid]
+        data = event["data"]
         job = jobs[jid]
+        answer = data.get("answer", "")
+        failed = event["kind"] == "failed"
         try:
-            verdicts = parse_reply(data.get("answer", "")).verdicts
+            verdicts = [] if failed else parse_reply(answer).verdicts
         except (ValueError, RecursionError):
             verdicts = []
+        limit = min(8192, remaining) if jid in direct else EXCERPT_LIMIT
+        if jid in direct:
+            remaining -= min(limit, len(answer))
         rows.append(
             {
                 "job": jid,
@@ -81,7 +104,9 @@ def evidence(events: list[Event], state: Event, question: Fields) -> str:
                 "candidate": job["candidate"],
                 "event": event["seq"],
                 "verdicts": [line[:100] for line in verdicts[:3]],
-                "excerpt": (data.get("error") or data.get("answer", ""))[:500],
+                "error": data.get("error", "")[:EXCERPT_LIMIT],
+                "partial_reply" if failed else "reply": answer[:limit],
+                "truncated": len(answer) > limit,
                 "pending_correction": hints.get(jid),
             }
         )
