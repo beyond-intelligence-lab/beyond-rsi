@@ -191,6 +191,14 @@ The default exploration budget is 100 planning decisions, not 100 experiments.
 
 ### How a research graph grows
 
+Type `/graph` in an interactive console to open a full-screen, read-only
+browser. Use **↑/↓** to select a visit, path or job and **Enter/→** to
+open it. **Esc/←** goes back one level or returns to the conversation at
+the root. **q** exits from any level. **PgUp/PgDn** pages through the
+details and **r** refreshes the snapshot.
+Browsing never confirms a pending action. Piped and JSON output keep the
+text tree.
+
 A *node* is a hypothesis or independent goal. A *visit* is one attempt at it,
 which can involve several jobs. A *path* records why another approach is worth trying.
 

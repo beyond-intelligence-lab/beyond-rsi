@@ -469,7 +469,10 @@ class Console:
             self.terminal.progress("tool", "graph.status → " + command)
             if command.split() == ["/graph"]:
                 console = self.terminal.console
-                console.print(graph_map.diagram(state, console.width))
+                if self.keyboard and console.is_terminal:
+                    self.keyboard.browse(self.terminal, state)
+                else:
+                    console.print(graph_map.diagram(state, console.width))
                 return
         self.emit(graph_views.render(command, state, self.history()))
 
@@ -995,26 +998,36 @@ class InputLine:
         self.text = self.text[: self.cursor] + text + self.text[self.cursor :]
         self.cursor += len(text)
 
-    def edit(self, char: str) -> None:
-        """Consume decoded characters, including split CSI and SS3 arrow keys."""
+    def decode(self, char: str) -> str:
+        """Assemble split CSI and SS3 keys for the prompt and graph browser."""
         if not char:
-            return
+            return ""
         if char == "\x1b":
             self._escape = char
-            return
+            return ""
         if self._escape == "\x1b":
             self._escape = char if char in {"[", "O"} else ""
             if self._escape:
-                return
+                return ""
         if self._escape:
             if not ("@" <= char <= "~"):
                 self._escape += char
-                return
+                return ""
             sequence = self._escape + char
             self._escape = ""
             if sequence == "[200~":
                 self.pasting = True
-            elif sequence in {"[13;2u", "[27;2;13~"}:
+                return ""
+            return sequence
+        return char
+
+    def edit(self, char: str) -> None:
+        """Consume decoded characters, including split CSI and SS3 arrow keys."""
+        sequence = self.decode(char)
+        if not sequence:
+            return
+        if len(sequence) > 1:
+            if sequence in {"[13;2u", "[27;2;13~"}:
                 self.insert("\n")
             elif sequence in {"[D", "OD"}:
                 self.cursor = max(0, self.cursor - 1)
@@ -1088,10 +1101,27 @@ class Keyboard:
                 echo += "\x1b7" + line.text[line.cursor :] + "\x1b8"
         print(echo, end="", file=sys.stderr, flush=True)
 
-    def read(self, timeout: float) -> str:
+    def browse(self, terminal: Terminal, state: Row) -> None:
+        browser = graph_map.Browser(state)
+        keys = InputLine()
+        with terminal.console.screen() as screen:
+            while True:
+                size = terminal.console.size
+                screen.update(browser.frame(terminal.console))
+                key = self.read(0.5, keys)
+                while key in {"idle", "edit"} and size == terminal.console.size:
+                    key = self.read(0.5, keys)
+                if key == "r":
+                    state = self.console.rpc("status")
+                    terminal.update(state)
+                    browser.refresh(state)
+                elif not browser.navigate(key):
+                    return
+
+    def read(self, timeout: float, navigation: InputLine | None = None) -> str:
         if not self.buffer and not select.select([self.fd], [], [], timeout)[0]:
             return "idle"
-        line = self.console.input_line
+        line = navigation or self.console.input_line
         if not self.buffer:
             self.buffer = os.read(self.fd, 4096 if line.pasting else 1)
         self.console.last = time.monotonic()
@@ -1111,10 +1141,12 @@ class Keyboard:
             self.buffer = bytes(self.paste[end + len(_PASTE_END) :])
             self.paste.clear()
             line.pasting = False
+            if navigation:
+                return "edit"
             text = text.replace("\r\n", "\n").replace("\r", "\n")
             line.insert("".join(c for c in text if c.isprintable() or c in "\n\t"))
         else:
-            key = self._key()
+            key = self._key(navigation)
             if key != "edit":
                 return key
         if self.console.terminal:
@@ -1123,7 +1155,7 @@ class Keyboard:
             self._echo(before, cursor)
         return "edit"
 
-    def _key(self) -> str:
+    def _key(self, navigation: InputLine | None = None) -> str:
         byte, self.buffer = self.buffer[:1], self.buffer[1:]
         if byte == b"\x04":
             self.eof = True
@@ -1139,6 +1171,8 @@ class Keyboard:
         char = self.decoder.decode(byte)
         if char == "\r":
             return "enter"
+        if navigation:
+            return navigation.decode(char) or "edit"
         if char == "\x14" and terminal:
             terminal.expanded = not terminal.expanded
             return "edit"

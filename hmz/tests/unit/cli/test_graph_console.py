@@ -11,7 +11,7 @@ import pytest
 from rich.console import Console as RichConsole
 
 from hmz.cli.graph_console import Console, InputLine, Row, enqueue, estimate, remember
-from hmz.cli.graph_map import diagram
+from hmz.cli.graph_map import Browser, diagram
 from hmz.cli.graph_terminal import Terminal, preview, recent
 from hmz.cli.graph_views import receipt, render
 
@@ -439,6 +439,60 @@ def test_narrow_map_preserves_forks_and_separate_code_source() -> None:
     assert output.index("E2 -> trial") < output.index("V2 trial")
     assert "Code from V1/J1" in output
     assert "E3 -> skip [rejected]" in output
+
+    browser = Browser(state)
+    for key in ("enter", "[C", "enter", "enter"):
+        assert browser.navigate(key)
+    with console.capture() as capture:
+        console.print(browser.frame(console))
+    assert "From Job: J1" in capture.get()
+    for key in ("escape", "[D", "escape", "[B"):
+        assert browser.navigate(key)
+    assert browser.selected == "E3"
+    browser.refresh({**state, "edges": dict(reversed(state["edges"].items()))})
+    assert browser.selected == "E3"
+    assert browser.navigate("escape")
+    assert browser.selected == "V1"
+    assert not browser.navigate("escape")
+
+
+def test_browser_pages_job_evidence_and_handles_removed_queue_entry() -> None:
+    state: Row = {
+        "revision": 1,
+        "paused": False,
+        "run": {},
+        "questions": {},
+        "edges": {},
+        "visits": {"V1": {"node": "baseline", "status": "worked"}},
+        "queue": {"T2": {"visit": "V1", "op": "work", "status": "queued"}},
+        "jobs": {
+            "J1": {
+                "visit": "V1",
+                "role": "work",
+                "status": "worked",
+                "report": json.dumps(
+                    {"finding": "example", "evidence": "line\n" * 12 + "last sample"}
+                ),
+            }
+        },
+    }
+    browser = Browser(state)
+    console = RichConsole(width=60, height=14)
+    browser.navigate("enter")
+    browser.navigate("enter")
+    with console.capture() as capture:
+        console.print(browser.frame(console))
+    assert "Self-reported" in capture.get()
+    browser.navigate("[6~")
+    with console.capture() as capture:
+        console.print(browser.frame(console))
+    assert "last sample" in capture.get()
+    browser.navigate("escape")
+    browser.navigate("[B")
+    browser.navigate("enter")
+    browser.refresh({**state, "queue": {}})
+    assert browser.selected == "J1"
+    assert not browser.navigate("q")
 
 
 def test_preview_never_displays_partial_actions() -> None:

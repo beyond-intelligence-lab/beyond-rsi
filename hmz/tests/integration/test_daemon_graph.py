@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from jsonschema import Draft202012Validator
+from rich.console import Console as RichConsole
 
 from hmz import cli, places
 from hmz.cli import beyond
@@ -1109,6 +1110,41 @@ def test_device_leases_schedule_parallel_branches(
         "verify", "V3", AGENT, "verify lease", "--devices", "exclusive:remote:lab"
     )
     assert verified["status"] == "verified"
+
+
+def test_graph_browser_preserves_prompt_and_pending_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    call = Call(("graph", "console"), argparse.Namespace(graph="demo", agent=AGENT))
+    master, slave = os.openpty()
+    try:
+        tty.setraw(slave)
+        call.client.call("graph.init", {"graph": "demo", "repo": str(repo)})
+        console = Console(call)
+        console.keyboard = Keyboard(console, slave)
+        console.terminal = Terminal("demo")
+        output = io.StringIO()
+        console.terminal.console = RichConsole(
+            file=output, force_terminal=True, width=80, height=18
+        )
+        console.input_line.insert("draft")
+        console.actions = [{"op": "pause", "params": {}}]
+        before = console.rpc("status")
+        os.write(master, b"\x1b[200~q\ryes\r\x1b[201~\x1b[B\rrq")
+        console.line("/graph")
+        rendered = output.getvalue()
+        assert "\x1b[?1049h" in rendered
+        assert "No visits yet." in rendered
+        assert "\x1b[?1049l" in rendered
+        assert console.input_line.text == "draft"
+        assert console.actions == [{"op": "pause", "params": {}}]
+        assert console.rpc("status")["revision"] == before["revision"]
+        assert not call.client.chats.list(workspace=str(repo)).chats
+    finally:
+        os.close(master)
+        os.close(slave)
+        call.close()
 
 
 def test_multiline_terminal_input(

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from typing import Any
 
-from rich.console import Group
+from rich.console import Console, Group
 from rich.text import Text
 from rich.tree import Tree
 
@@ -90,8 +91,7 @@ def _edge(key: str, edge: Row) -> Text:
     return label
 
 
-def diagram(state: Row, width: int) -> Group:
-    """Traverse visits and paths separately, including edge-to-edge forks."""
+def _overview(state: Row) -> tuple[Text, Text, Text]:
     run, visits, edges = state["run"], state["visits"], state["edges"]
     header = Text(f"Graph r{state['revision']}", style="bold cyan")
     if state["paused"]:
@@ -104,11 +104,7 @@ def diagram(state: Row, width: int) -> Group:
     if run:
         header.append(f"  ·  {budget_label(run)}")
     title = Text(f"Visits {len(visits)}  ·  Paths {len(edges)}", style="bold")
-    jobs: dict[str, list[str]] = defaultdict(list)
-    active = 0
-    for jid, job in state["jobs"].items():
-        jobs[job["visit"]].append(jid)
-        active += job["status"] == "running"
+    active = sum(job["status"] == "running" for job in state["jobs"].values())
     title.append(f"  ·  Running jobs {active}")
     pending = list(proposals(state))
     pending.extend(k for k, q in state["questions"].items() if q["route"] == "user")
@@ -127,11 +123,28 @@ def diagram(state: Row, width: int) -> Group:
         or run.get("last", {}).get("error")
     ):
         notes.append("! B: " + _short(error) + "\n", "red")
+    notes.rstrip()
+    return header, title, notes
+
+
+def _branches(state: Row) -> dict[str, list[str]]:
     children: dict[str, list[str]] = defaultdict(list)
+    visits, edges = state["visits"], state["edges"]
     for vid, visit in visits.items():
         children[visit.get("via") or ""].append(vid)
     for eid, edge in edges.items():
         children[edge["source"]].append(eid)
+    return children
+
+
+def diagram(state: Row, width: int) -> Group:
+    """Traverse visits and paths separately, including edge-to-edge forks."""
+    header, title, notes = _overview(state)
+    visits, edges = state["visits"], state["edges"]
+    children = _branches(state)
+    jobs: dict[str, list[str]] = defaultdict(list)
+    for jid, job in state["jobs"].items():
+        jobs[job["visit"]].append(jid)
     tasks: dict[str, list[Text]] = defaultdict(list)
     for tid, item in state["queue"].items():
         status = item["status"]
@@ -161,5 +174,165 @@ def diagram(state: Row, width: int) -> Group:
         stack.extend((branch, child, depth + 1) for child in reversed(children[key]))
     if not visits:
         root.add(Text("No visits yet.", style="dim"))
-    notes.rstrip()
     return Group(header, notes, root) if notes else Group(header, root)
+
+
+class Browser:
+    """Browse a snapshot by stable IDs, keeping the selection at each level."""
+
+    def __init__(self, state: Row) -> None:
+        self.path: list[str] = []
+        self.selected = ""
+        self.offset = 0
+        self.refresh(state)
+
+    def refresh(self, state: Row) -> None:
+        self.state = state
+        self.header, self.title, self.notes = _overview(state)
+        self.children = _branches(state)
+        for jid, job in state["jobs"].items():
+            self.children[job["visit"]].append(jid)
+        for tid, task in state["queue"].items():
+            if task["status"] in {"queued", "interrupted", "failed"}:
+                self.children[task["visit"]].append(tid)
+        while (
+            self.path
+            and self.path[-1]
+            not in self.children[self.path[-2] if len(self.path) > 1 else ""]
+        ):
+            self.path.pop()
+        self._select(self.selected)
+
+    def _select(self, key: str = "") -> None:
+        self.items = self.children[self.path[-1] if self.path else ""]
+        self.selected = key if key in self.items else next(iter(self.items), "")
+        self.offset = 0
+
+    def navigate(self, key: str) -> bool:
+        """Return false when the user wants to leave the alternate screen."""
+        if key in {"q", "eof"}:
+            return False
+        if key in {"escape", "[D", "OD", "h", "\x7f", "\b"}:
+            if not self.path:
+                return False
+            self._select(self.path.pop())
+        elif key in {"enter", "[C", "OC", "l"} and self.selected:
+            self.path.append(self.selected)
+            self._select()
+        elif key in {"[A", "OA", "k", "[B", "OB", "j"} and self.items:
+            delta = -1 if key in {"[A", "OA", "k"} else 1
+            index = self.items.index(self.selected) + delta
+            self._select(self.items[max(0, min(index, len(self.items) - 1))])
+        elif key in {"[5~", "[6~"}:
+            self.offset = max(0, self.offset + (1 if key == "[6~" else -1))
+        return True
+
+    def _label(self, key: str) -> Text:
+        if key in self.state["visits"]:
+            row = self.state["visits"][key]
+            name = row["node"]
+        elif key in self.state["edges"]:
+            row = self.state["edges"][key]
+            name = row["target"]
+        elif key in self.state["jobs"]:
+            row = self.state["jobs"][key]
+            name = row["role"]
+        else:
+            row = self.state["queue"][key]
+            name = row["op"]
+        status = row.get("decision") or row["status"]
+        symbol, color = _STATES.get(status, ("○", "default"))
+        outcome = f" / {row['outcome']}" if row.get("outcome") else ""
+        label = Text(f"{symbol} {key} [{status}{outcome}] ", style=color)
+        label.append(" ".join(name.split()), style="bold")
+        return label
+
+    def _details(self, key: str) -> Text:
+        details = self._label(key)
+        children = self.children.get(key, [])
+        for child in children:
+            details.append("\n└─ " if child == children[-1] else "\n├─ ", "dim cyan")
+            details.append_text(self._label(child))
+        if key in self.state["visits"]:
+            row = self.state["visits"][key]
+            fields = (
+                "goal",
+                "held",
+                "storage",
+                "after",
+                "from_job",
+                "base",
+                "candidate",
+            )
+        elif key in self.state["edges"]:
+            row = self.state["edges"][key]
+            fields = ("hypothesis", "reason", "job", "proposal")
+        elif key in self.state["jobs"]:
+            row = self.state["jobs"][key]
+            fields = ("reason", "checkpoint", "devices", "candidate")
+            for field, title in (
+                ("report", "Self-reported"),
+                ("measurement", "Verification report"),
+            ):
+                if row.get(field):
+                    report = json.loads(row[field])
+                    details.append(f"\n{title}", "bold yellow")
+                    for name in ("finding", "protocol", "evidence", "metrics"):
+                        if report.get(name):
+                            details.append(f"\n{name.title()}: ", "cyan")
+                            details.append(str(report[name]))
+            task = self.state["queue"].get(row.get("assignment"), {})
+            row = {**row, "task": task.get("task")}
+            fields += ("task",)
+        else:
+            row = self.state["queue"][key]
+            fields = ("summary", "waiting_for", "task")
+        for name in fields:
+            if row.get(name):
+                details.append(f"\n{name.replace('_', ' ').title()}: ", "cyan")
+                details.append(str(row[name]))
+        return details
+
+    def frame(self, console: Console) -> Group:
+        """Fit the current level and a paged preview to the terminal."""
+        width, height = console.size
+        trail = " / ".join(self.path or ["Roots"])
+        if len(trail) > max(8, width - 20):
+            trail = "… / " + trail[-max(8, width - 24) :].partition(" / ")[2]
+        crumb = Text("Graph / " + trail, "bold cyan")
+        index = self.items.index(self.selected) if self.items else 0
+        if self.items:
+            crumb.append(f"   {index + 1}/{len(self.items)}", "dim")
+        lines = [self.header.copy(), self.title.copy(), crumb]
+        if self.notes:
+            lines.append(Text(" ".join(self.notes.plain.split()), "yellow"))
+        count = min(len(self.items), max(1, (height - len(lines) - 3) // 2))
+        if self.items:
+            start = min(max(0, index - count // 2), len(self.items) - count)
+            for item in self.items[start : start + count]:
+                chosen = item == self.selected
+                label = Text("❯ " if chosen else "  ")
+                label.append_text(self._label(item))
+                if chosen:
+                    label.stylize("reverse")
+                lines.append(label)
+        key = self.selected or (self.path[-1] if self.path else "")
+        detail = self._details(key) if key else Text("No visits yet.", "dim")
+        wrapped = detail.wrap(console, max(1, width))
+        size = max(1, height - len(lines) - 2)
+        pages = max(1, (len(wrapped) + size - 1) // size)
+        self.offset = min(self.offset, pages - 1)
+        divider = f"─ Details {self.offset + 1}/{pages} "
+        lines.append(Text(divider.ljust(width, "─"), "dim"))
+        lines.extend(wrapped[self.offset * size : (self.offset + 1) * size])
+        lines.extend(Text() for _ in range(height - len(lines) - 1))
+        escape = "Esc Back" if self.path else "Esc Exit"
+        lines.append(
+            Text(
+                f"↑↓ Select  Enter Open  {escape}  q Exit  PgUp/Dn Details  r Refresh",
+                "bold cyan",
+            )
+        )
+        for line in lines:
+            line.truncate(width, overflow="ellipsis")
+        return Group(*lines)
