@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 from typing import TYPE_CHECKING, Any
 
-from hmz.coganchor.agents.usage import ADAPTERS
+from hmz.coganchor.agents.usage import ADAPTERS, CodexUsage
 from hmz.model.graph import check_agent
 
 if TYPE_CHECKING:
@@ -128,6 +128,7 @@ def totals(
     refs: dict[str, str],
     *,
     billing: Callable[[Data], Data] | None = None,
+    codex_account: str = "",
 ) -> Data:
     """Deduplicate sessions across turns; never add context or cache to total tokens."""
     sessions: dict[str, Data] = {}
@@ -141,13 +142,18 @@ def totals(
         metered = False
         for entry in entries:
             ident = entry.get("ident")
+            backend = entry.get("backend", "").partition("-")[0].casefold()
+            providers = (
+                (codex_account,)
+                if backend == "codex" and codex_account
+                else ("", "local")
+            )
             if (
                 not ident
-                or entry.get("provider", "") not in ("", "local")
+                or entry.get("provider", "") not in providers
                 or entry.get("harness", "") not in ("", "local")
             ):
                 continue
-            backend = entry.get("backend", "").partition("-")[0].casefold()
             adapter = next(
                 (a for a in ADAPTERS.values() if a.name.casefold() == backend), None
             )
@@ -161,7 +167,10 @@ def totals(
                 row = adapter.read(ident)
             except (ValueError, OSError):
                 row = {}
-            cost = billing(entry) if billing else {}
+            if isinstance(adapter, CodexUsage):
+                cost = adapter.estimate(row)
+            else:
+                cost = billing(entry) if billing else {}
             if not row and not cost:
                 continue
             metered |= bool(row.get("counts"))

@@ -16,7 +16,7 @@ from rich.panel import Panel
 from rich.spinner import Spinner
 from rich.text import Text
 
-from hmz.cli.graph_views import Notice, blockers, proposals, run_label
+from hmz.cli.graph_views import Notice, blockers, credit_unit, proposals, run_label
 from hmz.cli.output import colours
 from hmz.model.agents import parted
 
@@ -123,7 +123,7 @@ class Terminal:
         self.waits: dict[str, Notice] = {}
         self.shown: dict[str, Notice] = {}
         self.context = ""
-        self.credits = "AIC …"
+        self.credits = f"{credit_unit(agent)} …"
         self.tools: deque[str] = deque(maxlen=8)
         self.calls = 0
         self.expanded = False

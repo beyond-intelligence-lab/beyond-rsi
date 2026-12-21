@@ -12,6 +12,10 @@ beyond - open a local research workspace with agent A
 
 *beyond doctor*
 
+*beyond --login-codex* _NAME_
+
+*beyond --codex-account* [_NAME_]
+
 # DESCRIPTION
 
 Open the local hmz graph console. A new workspace initializes a graph
@@ -33,6 +37,11 @@ bubblewrap path and version on Linux and the actual probe result.
 Does not open a graph, change the last workspace or call a model.
 Exit 1 if the probe fails. A running controller may predate PATH changes.
 
+Account commands run alone and never open a graph or change the last
+workspace. Account names start with an ASCII letter or digit followed by
+ASCII letters, digits, dots, underscores or hyphens. The name local is
+reserved for the machine's own login.
+
 # OPTIONS
 
 *--repo* _DIR_
@@ -47,6 +56,19 @@ Exit 1 if the probe fails. A running controller may predate PATH changes.
 	All reopen paths reuse its binding as in hmz-graph(1). A conflicting
 	agent is refused before opening a chat or updating the last workspace.
 	Not available with doctor.
+	For a new graph only, codex/MODEL uses the Beyond Codex default;
+	codex@NAME/MODEL selects a named account instead. Refuse an unknown or
+	unusable named account before graph creation. Never substitute a new
+	default when reopening an existing graph.
+
+*--login-codex* _NAME_
+	Use the SDK's Codex device sign-in for a named account, without
+	replacing the machine's login or selecting a default. Exit 1 on failure.
+
+*--codex-account* [_NAME_]
+	Print the Beyond Codex default (initially local). With NAME, first
+	set it to a usable named Codex account or local. This does not change
+	the default agent for new graphs.
 
 *--resume* [_GRAPH_]
 	Open an existing local graph by name or the last graph opened by
@@ -73,10 +95,15 @@ normal system discovery. Sandbox policy is never relaxed.
 The workspace binding .beyond.json and hmz/beyond/last.json under
 local state follow beyond.schema.json. Default workspace directories
 live under hmz/beyond/. Graph data and sessions remain in HMZ.
+The Codex default in hmz/beyond/codex-account.json under local state
+follows codex-account.schema.json and contains only an alias.
 
 # EXAMPLES
 
 	beyond --repo ./repo --workspace ./experiment
 	beyond --agent codex/gpt-5
+	beyond --login-codex research
+	beyond --codex-account research
+	beyond --codex-account local
 	beyond --resume
 	beyond --resume strassen-rsi

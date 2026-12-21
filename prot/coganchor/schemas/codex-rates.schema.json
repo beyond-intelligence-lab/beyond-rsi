@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "usage/codex-rates.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["checked", "fetched", "rates"],
+  "properties": {
+    "checked": {"type": "integer", "minimum": 0, "description": "Unix seconds of last refresh attempt."},
+    "fetched": {"type": "integer", "minimum": 0, "description": "Unix seconds of last valid rate card, zero if unavailable."},
+    "rates": {
+      "type": "object",
+      "propertyNames": {"pattern": "^gpt-[0-9][a-z0-9.-]*$"},
+      "additionalProperties": {
+        "description": "Standard speed nanocredits per uncached input, cached input and output token, in order.",
+        "type": "array", "minItems": 3, "maxItems": 3,
+        "items": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

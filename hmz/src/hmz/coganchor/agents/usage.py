@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 from hmz import atomic, places
@@ -95,7 +96,46 @@ class CodexUsage(UsageAdapter):
         }
         for key, value in last.items():
             counts[key] = counts.get(key, 0) + value
-        return {"counts": counts, "last": last}
+        estimates = list(previous.get("estimates", []))
+        model = usage.get("model", "")
+        if usage.get("tier") == "default" and re.fullmatch(
+            r"gpt-[0-9][a-z0-9.-]*", model
+        ):
+            from .codex_rates import current
+
+            card = current()
+            if card.fetched and (rates := card.rates.get(model)):
+                tokens = [inputs - cached, cached, outputs]
+                version = {
+                    "model": model,
+                    "speed": "standard",
+                    "fetched": card.fetched,
+                    "rates": rates,
+                    "stale": card.stale,
+                }
+                if estimates and all(estimates[-1][k] == v for k, v in version.items()):
+                    prior = estimates.pop()
+                    tokens = [
+                        a + b for a, b in zip(tokens, prior["tokens"], strict=True)
+                    ]
+                cost = sum(a * b for a, b in zip(tokens, rates, strict=True))
+                estimates.append({**version, "tokens": tokens, "nano_credits": cost})
+        return {"counts": counts, "last": last, "estimates": estimates}
+
+    @staticmethod
+    def estimate(row: Snapshot) -> Snapshot:
+        estimates = row.get("estimates", [])
+        if not estimates:
+            return {"billing": "unavailable", "currency": "Credits"}
+        priced = sum(sum(item["tokens"]) for item in estimates)
+        return {
+            "currency": "Credits",
+            "nano_credits": sum(item["nano_credits"] for item in estimates),
+            "billing": "complete"
+            if priced == row["counts"]["totalTokens"]
+            else "partial",
+            "stale": any(item["stale"] for item in estimates),
+        }
 
 
 ADAPTERS: dict[str, UsageAdapter] = {"Copilot": CopilotUsage(), "Codex": CodexUsage()}

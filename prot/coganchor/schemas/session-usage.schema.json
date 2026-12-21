@@ -8,7 +8,24 @@
     "compact":{"type":"boolean"},
     "counts":{"$ref":"#/$defs/metrics"},
     "last":{"$ref":"#/$defs/metrics"},
-    "context":{"$ref":"#/$defs/metrics"}
+    "context":{"$ref":"#/$defs/metrics"},
+    "estimates":{
+      "type":"array",
+      "description":"Codex usage grouped by rate snapshot. Tokens outside these snapshots remain unpriced.",
+      "items":{
+        "type":"object","additionalProperties":false,
+        "required":["model","speed","fetched","rates","tokens","nano_credits","stale"],
+        "properties":{
+          "model":{"type":"string","minLength":1},
+          "speed":{"const":"standard"},
+          "fetched":{"type":"integer","minimum":1},
+          "rates":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":0}},
+          "tokens":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"integer","minimum":0}},
+          "nano_credits":{"type":"integer","minimum":0},
+          "stale":{"type":"boolean"}
+        }
+      }
+    }
   },
   "$defs":{"metrics":{"type":"object","additionalProperties":{"type":"integer","minimum":0}}}
 }

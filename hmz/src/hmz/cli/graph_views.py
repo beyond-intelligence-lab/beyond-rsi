@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import textwrap
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 if TYPE_CHECKING:
@@ -124,16 +125,28 @@ def _values(values: Row) -> str:
     return "  ·  ".join(f"{k}: {v}" for k, v in values.items()) or "—"
 
 
+def credit_unit(agent: str) -> str:
+    """Keep OpenAI estimates distinct from GitHub's billed AIC."""
+    return "Credits" if agent.partition("/")[0].partition("@")[0] == "codex" else "AIC"
+
+
 def credit_label(row: Row) -> str:
     """Format reported credits without converting absent billing into zero."""
-    if "nano_aiu" not in row:
-        return "AIC unavailable"
-    amount = row["nano_aiu"] / 1_000_000_000
+    estimated = row.get("currency") == "Credits"
+    key, unit = ("nano_credits", "Credits") if estimated else ("nano_aiu", "AIC")
+    if key not in row:
+        return f"{unit} unavailable"
+    amount = row[key] / 1_000_000_000
     value = f"{amount:,.2f}"
     if amount and value == "0.00":
         value = "<0.01"
     partial = row.get("partial") or row.get("billing") == "partial"
-    return f"{value} AIC" + (" (partial)" if partial else "")
+    return (
+        ("~" if estimated else "")
+        + f"{value} {unit}"
+        + (" (partial)" if partial else "")
+        + (" (stale rates)" if row.get("stale") else "")
+    )
 
 
 def _subtotal(row: Row) -> str:
@@ -153,6 +166,20 @@ def usage(data: Row) -> str:
     """Keep estimates and context occupancy separate from billed totals."""
     summary = "Graph total · " + _subtotal(data["total"])
     lines = [summary, "Native: " + _values(data["native"])]
+    if pricing := data.get("pricing"):
+        status = "unavailable"
+        if pricing["fetched"]:
+            stamp = datetime.fromtimestamp(pricing["fetched"], UTC)
+            status = (
+                "stale cache" if pricing["stale"] else "cached"
+            ) + f" · {stamp:%Y-%m-%d %H:%M UTC}"
+        lines.append(f"Pricing · OpenAI Standard · {status} · estimates, not charges")
+        if rates := pricing.get("rates"):
+            prices = " / ".join(f"{rate / 1000:g}" for rate in rates)
+            lines.append(
+                f"  {pricing['model']} · {prices} Credits per 1M tokens"
+                " (input / cached input / output)"
+            )
     for key, session in data["sessions"].items():
         lines.append(
             f"  {session['role']} · {key} · {credit_label(session)} · "
@@ -187,7 +214,7 @@ Paste           Keep multiple lines in the draft on bracketed-paste terminals
 /reconcile      List missed results; /reconcile JOB previews a correction
 /pending        List decisions, paused branches and unfinished work
 /compare V1 V2  Compare recorded jobs and candidate commits
-/usage          Show graph AIC, tokens, cached input and budget by role, visit and run
+/usage          Show graph credits, tokens, cached input and budget by role, visit and run
 /compact        Compact the foreground conversation
 /quit           Leave the console without stopping B
 /help           Show these commands"""

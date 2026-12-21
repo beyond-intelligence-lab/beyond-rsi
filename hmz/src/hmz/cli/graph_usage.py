@@ -182,6 +182,12 @@ class Ledger:
                     group[key] = group.get(key, 0) + value
                 if "nano_aiu" in row:
                     group["nano_aiu"] = group.get("nano_aiu", 0) + row["nano_aiu"]
+                if "nano_credits" in row:
+                    group["nano_credits"] = (
+                        group.get("nano_credits", 0) + row["nano_credits"]
+                    )
+                if row.get("stale"):
+                    group["stale"] = True
                 if row.get("billing") != "complete":
                     group["partial"] = True
         for label in data["unavailable"]:

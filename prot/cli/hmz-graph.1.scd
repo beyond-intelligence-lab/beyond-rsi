@@ -93,11 +93,20 @@ rounded up per message) are separate from native usage and billing.
 /usage summarizes cumulative tokens, cached reads as a share of input,
 and reported AI credits (AIC) for the graph, by role, visit and exploration,
 with the latest run's budget. Unattributable cross-run usage is separate.
-Only registered local Copilot sessions are read for billing. Count each
+Only registered local Copilot sessions are read for actual billing. Count each
 native session once, using cumulative totalNanoAiu (one billion per AIC),
 not a sum of checkpoints or an estimate from tokens. Mark incomplete
 coverage as partial and absent billing as unavailable. The terminal footer
-shows the latest graph AIC subtotal. Account-wide quotas are not included.
+shows the latest graph credit subtotal. Account-wide quotas are not included.
+For Codex, include local sessions for the graph's bound account, including
+a named account, never an unrelated provider or remote harness.
+/usage and the footer show estimated Codex Credits, not AIC or actual
+deductions, using the public OpenAI Plus, Pro and Business Standard speed
+rate card. Check on use every 24 hours, cache the last valid rates and
+show the last successful check and cache status. Apply rates to uncached
+input, cached input and output once each at consumption; never reprice
+historical usage. Unknown models, unsupported speeds and unpriced history
+are unavailable, or partial when combined with priced usage.
 Copilot and Codex retain separate foreground and background chats per
 graph and agent. Auto-compaction follows the harness settings regardless
 of metering. /compact uses the native command (requires advertisement for ACP).

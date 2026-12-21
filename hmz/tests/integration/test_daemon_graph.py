@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import termios
 import time
 import tty
@@ -25,6 +26,95 @@ from hmz.coganchor.agents.usage import ADAPTERS, CopilotUsage
 from tests.integration.doubles_core import AGENT, install
 
 pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("daemon")]
+
+
+@pytest.mark.parametrize("account", ["", "research"])
+def test_codex_credit_history_and_cached_pricing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, account: str
+) -> None:
+    from hmz.coganchor.agents import codex_rates
+
+    page = b"""<h1>Standard credit rates</h1><table>
+    <tr><th>Credits per 1M tokens</th><th>Input</th><th>Cached input</th><th>Output</th></tr>
+    <tr><td><strong>GPT-6.2 Sol</strong></td><td>50</td><td>2.5</td><td>250</td></tr></table>"""
+    connection = MagicMock()
+    response = connection.return_value.getresponse.return_value.__enter__.return_value
+    response.status = 200
+    response.read.side_effect = [
+        page,
+        page.replace(b">50<", b">100<"),
+        b"<html/>",
+        OSError(),
+    ]
+    monkeypatch.setattr(codex_rates, "HTTPSConnection", connection)
+    clock = MagicMock()
+    monkeypatch.setattr(codex_rates, "time", clock)
+    clock.time.return_value = 1800000000
+    meter = ADAPTERS["Codex"]
+    delta = {
+        "model": "gpt-6.2-sol",
+        "tier": "default",
+        "input": 10000,
+        "cache_read": 20000,
+        "output": 1000,
+    }
+    for _ in range(2):
+        meter.record("job", delta, {}, compact=False)
+    assert response.read.call_count == 1
+    clock.time.return_value += 86400
+    meter.record("job", delta, {}, compact=False)
+    for _ in range(2):
+        clock.time.return_value += 86400
+        meter.record("job", delta, {}, compact=False)
+    saved = meter.read("job")
+    assert [v["nano_credits"] for v in saved["estimates"]] == [
+        1_600_000_000,
+        1_300_000_000,
+        2_600_000_000,
+    ]
+    schemas = Path("prot/coganchor/schemas")
+    for name, value in (
+        ("session-usage", saved),
+        (
+            "codex-rates",
+            json.loads((places.state() / "usage/codex-rates.json").read_bytes()),
+        ),
+    ):
+        schema = json.loads((schemas / f"{name}.schema.json").read_bytes())
+        Draft202012Validator.check_schema(schema)
+        validator: Any = Draft202012Validator(schema)
+        validator.validate(value)
+    events = [
+        {"kind": "explore", "at": 1800000000, "data": {"run": "R1"}},
+        {
+            "kind": "started",
+            "data": {"job": "J1", "role": "work", "visit": "V1", "assignment": "T1"},
+        },
+        {"kind": "chat", "data": {"job": "J1", "chat": "worker"}},
+    ]
+    agent = f"codex@{account}/gpt-6.2-sol" if account else "codex/gpt-6.2-sol"
+    call = MagicMock(graph="codexusage", agent=agent, json=False)
+    call.client.call.side_effect = [
+        {"agent": call.agent, "repo": str(tmp_path), "questions": {}, "revision": 0},
+        {"events": [dict(e, seq=i) for i, e in enumerate(events, 1)]},
+        {"events": []},
+        {"run": {}},
+    ]
+    entry = {"backend": "codex", "ident": "job", "provider": account or "local"}
+    other = {**entry, "ident": "other", "provider": "local" if account else "research"}
+    call.client.chats.get.return_value.said = {"sessions": [entry, entry, other]}
+    console = Console(call)
+    terminal = MagicMock()
+    console.terminal = terminal
+    console.line("/usage")
+    assert terminal.credits == "~5.50 Credits (stale rates)"
+    text = terminal.console.print.call_args.args[0]
+    for label in ("Graph total", "work", "V1", "R1"):
+        assert f"{label} · ~5.50 Credits" in text
+    assert "stale cache" in text
+    assert "100 / 2.5 / 250 Credits per 1M tokens" in text
+    assert "AIC" not in text
+    assert response.read.call_count == 4
 
 
 def test_graph_usage_scopes_local_billing_and_splits_reused_chats(
@@ -1230,6 +1320,52 @@ def test_beyond_workspace(
     assert name not in default
     assert beyond.main([]) == 0
     assert capsys.readouterr().out == default
+
+
+def test_beyond_codex_account_only_applies_to_new_codex_graphs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin/codex"
+    fake.write_text(
+        f"#!{sys.executable}\nimport sys\n"
+        "assert sys.argv[1:] == ['login', '--device-auth']\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+
+    def run(*args: str, status: int = 0) -> str:
+        assert beyond.main(list(args)) == status
+        captured = capsys.readouterr()
+        return (captured.out + captured.err).strip()
+
+    account = "--codex-account"
+    assert run(account) == "local"
+    run("--login-codex", "local", status=1)
+    run("--login-codex", "research")
+    run("--login-codex", "other")
+    assert run(account) == "local"
+    assert run(account, "research") == "research"
+    assert run(account) == "research"
+    run(account, "missing", status=1)
+    assert run(account) == "research"
+    assert not (places.state() / "beyond/last.json").exists()
+    model = "codex/gpt-6.2-sol"
+    named = "codex@research/gpt-6.2-sol"
+    assert named in run("--repo", str(repo), "--agent", model)
+    assert run(account, "local") == "local"
+    assert named in run("--resume")
+    assert named in run("--repo", str(repo))
+    run("--resume", "--agent", model, status=1)
+    assert model in run("--workspace", str(tmp_path / "second"), "--agent", model)
+    run(account, "research")
+    assert model in run("--resume")
+    assert "copilot-rsi/" in run("--workspace", str(tmp_path / "third"))
+    explicit = "codex@other/gpt-6.2-sol"
+    assert explicit in run("--workspace", str(tmp_path / "fourth"), "--agent", explicit)
+    absent = tmp_path / "missing"
+    run("--workspace", str(absent), "--agent", "codex@missing/test", status=1)
+    assert not absent.exists()
 
 
 def test_beyond_binds_each_graph_independently(

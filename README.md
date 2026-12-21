@@ -119,6 +119,34 @@ choose a model available to your signed-in Codex CLI. For example:
 beyond --agent codex/gpt-6.2-sol
 ```
 
+Codex uses the machine's current login unless you choose a separate
+account. To use a separate account, sign in to [ChatGPT](https://chatgpt.com/)
+with that account. Under **Settings → Security**, enable **Device code login**
+for Codex, Excel, PowerPoint and Word. If the option is missing or disabled
+in a managed workspace, ask your workspace administrator to enable it.
+
+Choose a local account name (here, `research`) and follow the sign-in prompts:
+
+```sh
+beyond --login-codex research
+```
+
+If Codex asks you to enable device code login, check the setting on the
+account you're using in the browser, then rerun `beyond --login-codex research`.
+Once sign-in succeeds, set the default for **new Codex graphs**:
+
+```sh
+beyond --codex-account research
+beyond --agent codex/gpt-6.2-sol
+```
+
+`beyond --codex-account` shows the current default. Use
+`beyond --codex-account local` to return to the machine login, or
+`beyond --agent codex@research/gpt-6.2-sol` to select a named account
+for one new graph. These settings do not change the default agent,
+the machine login or existing graphs. An unavailable named account
+does not fall back to the machine login.
+
 The first selection binds the graph to one agent for A, B, workers and
 verifiers. Reopening the workspace automatically reuses that agent.
 Specifying a different agent, model, account or reasoning effort is refused.
@@ -134,8 +162,14 @@ New workspaces always default to Copilot, even after a Codex session.
 beyond --resume
 ```
 
-Token counts depend on what the agent reports. AI Credits are specific
-to Copilot; missing billing data does not mean a run was free.
+`/usage` and the terminal footer show reported Copilot AIC or estimated
+Codex Credits (`~`), not interchangeable units. Codex checks the public
+[OpenAI Standard rate card](https://help.openai.com/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business)
+on use every 24 hours without sending session data. Each token increment
+keeps its original rates. `/usage` shows the last successful refresh and
+flags stale cached rates. Unsupported speeds, unknown models and older
+unpriced tokens are unavailable or partial, never assumed free. Estimates
+do not account for included plan allowances or actual balance deductions.
 
 Tell A what to improve, what must stay true, and when to stop. For example:
 

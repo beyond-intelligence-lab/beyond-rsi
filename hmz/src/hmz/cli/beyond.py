@@ -12,9 +12,74 @@ from pathlib import Path
 from hmz import atomic, places
 from hmz.cli import graph_console
 from hmz.cli.tree import Call
+from hmz.model.accounts import name_refused
 from hmz.model.graph import DEFAULT_AGENT
 from hmz.rpc import Code
 from hmz.sdk import Refused
+
+
+def _default_account(home: Path) -> str:
+    try:
+        saved = json.loads((home / "codex-account.json").read_bytes())
+    except FileNotFoundError:
+        return "local"
+    if (
+        not isinstance(saved, dict)
+        or saved.keys() != {"account"}
+        or not isinstance(saved["account"], str)
+        or name_refused(saved["account"])
+    ):
+        raise ValueError("Invalid Beyond Codex default account.")
+    return saved["account"]
+
+
+def _named(call: Call, name: str) -> None:
+    if problem := name_refused(name):
+        raise ValueError(problem)
+    if name == "local":
+        raise ValueError("local is reserved for the machine's own Codex login.")
+    account = call.client.accounts.list().account("codex", name)
+    if account is None or not account.usable:
+        raise ValueError(
+            f"Codex account {name!r} unavailable. Use beyond --login-codex {name}."
+        )
+
+
+def _login(name: str) -> int:
+    from hmz.sdk.accounts import Accounts
+    from hmz.sdk.families.accounts import Account
+
+    if problem := name_refused(name):
+        raise ValueError(problem)
+    if name == "local":
+        raise ValueError("Choose a named account, not local.")
+    provider = Account(
+        cli="codex",
+        name=name,
+        way="device",
+        sets=(),
+        made="",
+        models=(),
+        asked="",
+        serves=(),
+        usable=False,
+    )
+    return int(Accounts().sign_in(provider, "device") != 0)
+
+
+def _new_agent(call: Call, home: Path) -> str:
+    if call.agent is None:
+        return DEFAULT_AGENT
+    head, slash, model = call.agent.partition("/")
+    cli, explicit, name = head.partition("@")
+    if cli != "codex" or not slash:
+        return call.agent
+    if not explicit:
+        name = _default_account(home)
+        if name == "local":
+            return call.agent
+    _named(call, name)
+    return f"codex@{name}/{model}"
 
 
 def _read(path: Path) -> dict[str, str]:
@@ -48,12 +113,13 @@ def _open(call: Call, home: Path) -> dict[str, str]:
         workspace = args.workspace.resolve() if args.workspace else home / key
         marker = workspace / ".beyond.json"
         if not marker.exists() and not marker.is_symlink():
+            agent = _new_agent(call, home)
             workspace.mkdir(parents=True, exist_ok=True)
             suffix = hashlib.sha256(bytes(workspace)).hexdigest()[:20]
             name = re.sub(r"[^A-Za-z0-9_-]", "-", repo.name)[:40] or "repo"
             binding = {"graph": f"{name}-{suffix}", "repo": str(repo)}
-            agent = DEFAULT_AGENT if args.agent is None else args.agent
             call.client.call("graph.init", {**binding, "agent": agent})
+            args.agent = agent
             atomic.creates(marker, json.dumps(binding), mode=0o600)
             return binding
         binding = _read(marker)
@@ -78,7 +144,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--agent",
-        help="agent for a new graph (e.g. codex/gpt-5); must match on resume",
+        help="agent for a new graph (e.g. codex@research/gpt-6.2-sol); must match on resume",
+    )
+    accounts = parser.add_mutually_exclusive_group()
+    accounts.add_argument(
+        "--login-codex",
+        metavar="NAME",
+        help="sign in a separate Codex account by device code",
+    )
+    accounts.add_argument(
+        "--codex-account",
+        nargs="?",
+        const="",
+        metavar="NAME",
+        help="show or set the Codex default for new graphs (local for machine login)",
     )
     parser.add_argument(
         "--resume",
@@ -93,6 +172,11 @@ def main(argv: list[str] | None = None) -> int:
         help="initial message to A, or doctor to check sandbox startup",
     )
     args = parser.parse_args(argv)
+    if (args.login_codex is not None or args.codex_account is not None) and any(
+        x is not None
+        for x in (args.repo, args.workspace, args.task, args.resume, args.agent)
+    ):
+        parser.error("account commands must be used alone")
     if args.resume is not None and any(
         x is not None for x in (args.repo, args.workspace, args.task)
     ):
@@ -102,6 +186,21 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("doctor cannot be combined with --agent")
     call = Call(("graph", "console"), args)
     try:
+        if args.login_codex is not None:
+            return _login(args.login_codex)
+        home = places.state() / "beyond"
+        if args.codex_account is not None:
+            if name := args.codex_account:
+                if name != "local":
+                    _named(call, name)
+                home.mkdir(parents=True, exist_ok=True)
+                atomic.writes(
+                    home / "codex-account.json",
+                    json.dumps({"account": name}),
+                    mode=0o600,
+                )
+            print(_default_account(home))
+            return 0
         if doctor:
             try:
                 report = call.client.call("graph.doctor", {})
@@ -123,7 +222,6 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             print(f"Read-only sandbox: FAILED. {report['diagnostic']}", file=sys.stderr)
             return 1
-        home = places.state() / "beyond"
         binding = _open(call, home)
         args.graph = binding["graph"]
         console = graph_console.Console(call)

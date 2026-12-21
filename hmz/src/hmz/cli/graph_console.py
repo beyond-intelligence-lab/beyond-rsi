@@ -22,6 +22,7 @@ from rich.cells import cell_len
 
 from hmz import atomic, places
 from hmz.cli import graph_map, graph_usage, graph_views
+from hmz.model.agents import parted
 from hmz.rpc import Code
 from hmz.runtime.graph_sessions import converse, native, snapshots, totals
 from hmz.sdk import Refused
@@ -286,9 +287,35 @@ def _history(client: Client, graph: str) -> Iterator[Row]:
         cursor = events[-1]["seq"]
 
 
-def _accounting(client: Client, graph: str, sessions: dict[str, str]) -> Row:
+def _accounting(
+    client: Client, graph: str, sessions: dict[str, str], agent: str
+) -> Row:
     ledger = graph_usage.Ledger(sessions, _history(client, graph))
-    return ledger.summarize(totals(client, ledger.refs, billing=graph_usage.Billing()))
+    backend, _, account = agent.partition("/")[0].partition("@")
+    data = ledger.summarize(
+        totals(
+            client,
+            ledger.refs,
+            billing=graph_usage.Billing(),
+            codex_account=account if backend == "codex" else "",
+        )
+    )
+    if backend == "codex":
+        from hmz.coganchor.agents.codex_rates import current
+
+        card = current()
+        model, _ = parted(agent.partition("/")[2])
+        data["pricing"] = {
+            "model": model,
+            "rates": card.rates.get(model),
+            "fetched": card.fetched,
+            "stale": card.stale,
+        }
+        data["total"]["currency"] = "Credits"
+        for group in ("roles", "visits", "runs"):
+            for row in data[group].values():
+                row["currency"] = "Credits"
+    return data
 
 
 class Console:
@@ -447,7 +474,7 @@ class Console:
         self.emit(graph_views.render(command, state, self.history()))
 
     def usage(self) -> Row:
-        data = _accounting(self.call.client, self.call.graph, self.sessions)
+        data = _accounting(self.call.client, self.call.graph, self.sessions, self.agent)
         if self.terminal:
             self.terminal.credits = graph_views.credit_label(data["total"])
         run = self.rpc("status")["run"]
@@ -470,7 +497,7 @@ class Console:
             "pending": len(self.state["pending"]),
         }
 
-    def refresh_credits(self) -> None:
+    def refresh_credits(self, foreground: str = "") -> None:
         """Keep graph history and session reads off the interactive input thread."""
         terminal = self.terminal
         if (
@@ -479,8 +506,12 @@ class Console:
             or (self.meter and self.meter.is_alive())
         ):
             return
-        self.refresh_at = time.monotonic() + 60
+        self.refresh_at = time.monotonic() + (
+            5 if graph_views.credit_unit(self.agent) == "Credits" else 60
+        )
         sessions = self.sessions.copy()
+        if foreground:
+            sessions[self.front] = foreground
         graph = self.call.graph
 
         def refresh() -> None:
@@ -488,10 +519,10 @@ class Console:
 
             try:
                 with Client.local() as client:
-                    data = _accounting(client, graph, sessions)
+                    data = _accounting(client, graph, sessions, self.agent)
                 terminal.credits = graph_views.credit_label(data["total"])
             except (OSError, ValueError, RuntimeError):
-                terminal.credits = "AIC unavailable"
+                terminal.credits = f"{graph_views.credit_unit(self.agent)} unavailable"
 
         self.meter = threading.Thread(target=refresh, daemon=True)
         self.meter.start()
@@ -804,6 +835,8 @@ class Console:
         with terminal.thinking() if terminal else nullcontext():
             threading.Thread(target=follow, daemon=True).start()
             while not result.done():
+                if terminal and opened.done() and (active := opened.result()):
+                    self.refresh_credits(active[0])
                 key = keyboard.read(0.05)
                 if key == "enter" and self.input_line.text.strip():
                     keyboard.submit = True

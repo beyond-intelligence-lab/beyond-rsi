@@ -224,6 +224,7 @@ filesystem:
 
 network:
   outbound:
+    - https://help.openai.com:443/en/articles/12642688-chatgpt-rate-card-for-plus-pro-and-business  # public GET only; no redirects or session data
     - tcp://{target:host}:{target:port}  # a `tcp://` target, then TLS-PSK
     - tcp://{client:address}:{client:port}  # `link.dial`, then TLS-PSK
     - stun:{node:stun}  # the STUN and TURN servers a p2p carrier is given

@@ -915,7 +915,17 @@ class SessionBase(ABC):
             from .usage import ADAPTERS
 
             with contextlib.suppress(OSError, ValueError):
-                ADAPTERS["Codex"].record(ident, dict(usage), {}, compact=False)
+                config = self._agent.config
+                ADAPTERS["Codex"].record(
+                    ident,
+                    {
+                        **usage,
+                        "model": getattr(self, "model", config.model),
+                        "tier": config.service_tier,
+                    },
+                    {},
+                    compact=False,
+                )
         # Read where it is written, which is why a budget is worth having at all: the meter
         # moves as each request to the model comes back, so a turn that has written its
         # thousand tokens is stopped in the middle of the turn rather than after it. A
