@@ -192,8 +192,11 @@ The default exploration budget is 100 planning decisions, not 100 experiments.
 ### How a research graph grows
 
 Type `/graph` in an interactive console to open a full-screen, read-only
-browser. Use **↑/↓** to select a visit, path or job and **Enter/→** to
-open it. **Esc/←** goes back one level or returns to the conversation at
+browser. Each visit groups its outgoing **Paths**, its own **Jobs** and
+any queued, failed or interrupted **Assignments** under separate headings.
+Use **↑/↓** to select a visit, path or job and **Enter/→** to
+open it. Inside a job or other leaf, **↑/↓** or **k/j** scrolls the
+details one line at a time. **Esc/←** goes back one level or returns to the conversation at
 the root. **q** exits from any level. **PgUp/PgDn** pages through the
 details and **r** refreshes the snapshot.
 Browsing never confirms a pending action. Piped and JSON output keep the

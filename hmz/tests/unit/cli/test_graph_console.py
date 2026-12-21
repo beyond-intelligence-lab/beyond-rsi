@@ -456,6 +456,52 @@ def test_narrow_map_preserves_forks_and_separate_code_source() -> None:
     assert not browser.navigate("escape")
 
 
+def test_browser_groups_paths_and_jobs_without_selectable_headings() -> None:
+    state: Row = {
+        "revision": 1,
+        "paused": False,
+        "run": {},
+        "questions": {},
+        "visits": {"V1": {"node": "engine", "status": "work"}},
+        "edges": {"E1": {"source": "V1", "target": "decode", "decision": "selected"}},
+        "jobs": {
+            jid: {"visit": "V1", "role": "work", "status": "worked"}
+            for jid in ("J1", "J7", "J16")
+        },
+        "queue": {"T3": {"visit": "V1", "op": "verify", "status": "queued"}},
+    }
+    browser = Browser(state)
+    console = RichConsole(width=72, height=28)
+    for key in ("", "enter"):
+        if key:
+            browser.navigate(key)
+        with console.capture() as capture:
+            console.print(browser.frame(console))
+        text = capture.get()
+        labels = [
+            "Paths (1) · V1",
+            "E1",
+            "Jobs (3) · V1",
+            "J1 ",
+            "J7",
+            "J16",
+            "Assignments (1) · V1",
+            "T3",
+        ]
+        positions = [text.index(label) for label in labels]
+        assert positions == sorted(positions)
+    for expected in ("J1", "J7", "J16", "T3"):
+        browser.navigate("[B")
+        assert browser.selected == expected
+    browser.navigate("[A")
+    small = RichConsole(width=38, height=12)
+    with small.capture() as capture:
+        small.print(browser.frame(small))
+    visible = capture.get().split("─ Details")[0]
+    assert "Jobs (3) · V1" in visible
+    assert "J16" in visible
+
+
 def test_browser_pages_job_evidence_and_handles_removed_queue_entry() -> None:
     state: Row = {
         "revision": 1,
@@ -480,13 +526,28 @@ def test_browser_pages_job_evidence_and_handles_removed_queue_entry() -> None:
     console = RichConsole(width=60, height=14)
     browser.navigate("enter")
     browser.navigate("enter")
-    with console.capture() as capture:
-        console.print(browser.frame(console))
-    assert "Self-reported" in capture.get()
+
+    def render_job() -> str:
+        with console.capture() as capture:
+            console.print(browser.frame(console))
+        return capture.get()
+
+    first = render_job()
+    assert "↑↓ Scroll" in first
+    assert "J1 [worked]" in first
+    browser.navigate("[B")
+    second = render_job()
+    assert "J1 [worked]" not in second
+    assert "Self-reported" in second
+    browser.navigate("[A")
+    assert render_job() == first
     browser.navigate("[6~")
-    with console.capture() as capture:
-        console.print(browser.frame(console))
-    assert "last sample" in capture.get()
+    last = render_job()
+    assert "last sample" in last
+    browser.navigate("j")
+    assert render_job() == last
+    browser.navigate("[5~")
+    assert render_job() == first
     browser.navigate("escape")
     browser.navigate("[B")
     browser.navigate("enter")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 from rich.console import Console, Group
@@ -184,6 +184,7 @@ class Browser:
         self.path: list[str] = []
         self.selected = ""
         self.offset = 0
+        self.page_size = 1
         self.refresh(state)
 
     def refresh(self, state: Row) -> None:
@@ -219,12 +220,16 @@ class Browser:
         elif key in {"enter", "[C", "OC", "l"} and self.selected:
             self.path.append(self.selected)
             self._select()
-        elif key in {"[A", "OA", "k", "[B", "OB", "j"} and self.items:
+        elif key in {"[A", "OA", "k", "[B", "OB", "j"}:
             delta = -1 if key in {"[A", "OA", "k"} else 1
-            index = self.items.index(self.selected) + delta
-            self._select(self.items[max(0, min(index, len(self.items) - 1))])
+            if self.items:
+                index = self.items.index(self.selected) + delta
+                self._select(self.items[max(0, min(index, len(self.items) - 1))])
+            else:
+                self.offset = max(0, self.offset + delta)
         elif key in {"[5~", "[6~"}:
-            self.offset = max(0, self.offset + (1 if key == "[6~" else -1))
+            delta = self.page_size if key == "[6~" else -self.page_size
+            self.offset = max(0, self.offset + delta)
         return True
 
     def _label(self, key: str) -> Text:
@@ -247,12 +252,45 @@ class Browser:
         label.append(" ".join(name.split()), style="bold")
         return label
 
+    def _section(self, key: str) -> str:
+        if key in self.state["edges"]:
+            return "Paths"
+        if key in self.state["jobs"]:
+            return "Jobs"
+        if key in self.state["queue"]:
+            return "Assignments"
+        return "Visits"
+
+    def _rows(
+        self, parent: str, start: int, count: int, *, preview: bool
+    ) -> list[Text]:
+        items = self.children[parent]
+        totals = Counter(map(self._section, items))
+        lines: list[Text] = []
+        previous = ""
+        for index in range(start, min(start + count, len(items))):
+            item = items[index]
+            section = self._section(item)
+            if parent and section != previous:
+                heading = f"{section} ({totals[section]}) · {parent}"
+                lines.append(Text(heading, "bold cyan"))
+            previous = section
+            last = index + 1 == len(items) or self._section(items[index + 1]) != section
+            chosen = not preview and item == self.selected
+            label = Text("❯ " if chosen else "  ")
+            if parent:
+                label.append("└─ " if last else "├─ ", "dim cyan")
+            label.append_text(self._label(item))
+            if chosen:
+                label.stylize("reverse")
+            lines.append(label)
+        return lines
+
     def _details(self, key: str) -> Text:
         details = self._label(key)
-        children = self.children.get(key, [])
-        for child in children:
-            details.append("\n└─ " if child == children[-1] else "\n├─ ", "dim cyan")
-            details.append_text(self._label(child))
+        for line in self._rows(key, 0, len(self.children[key]), preview=True):
+            details.append("\n")
+            details.append_text(line)
         if key in self.state["visits"]:
             row = self.state["visits"][key]
             fields = (
@@ -306,30 +344,32 @@ class Browser:
         lines = [self.header.copy(), self.title.copy(), crumb]
         if self.notes:
             lines.append(Text(" ".join(self.notes.plain.split()), "yellow"))
-        count = min(len(self.items), max(1, (height - len(lines) - 3) // 2))
         if self.items:
+            parent = self.path[-1] if self.path else ""
+            headings = (
+                len({self._section(item) for item in self.items}) if parent else 0
+            )
+            space = height - len(lines) - 2
+            count = min(
+                len(self.items), max(1, min(space - 3, space * 2 // 3) - headings)
+            )
             start = min(max(0, index - count // 2), len(self.items) - count)
-            for item in self.items[start : start + count]:
-                chosen = item == self.selected
-                label = Text("❯ " if chosen else "  ")
-                label.append_text(self._label(item))
-                if chosen:
-                    label.stylize("reverse")
-                lines.append(label)
+            lines.extend(self._rows(parent, start, count, preview=False))
         key = self.selected or (self.path[-1] if self.path else "")
         detail = self._details(key) if key else Text("No visits yet.", "dim")
         wrapped = detail.wrap(console, max(1, width))
-        size = max(1, height - len(lines) - 2)
-        pages = max(1, (len(wrapped) + size - 1) // size)
-        self.offset = min(self.offset, pages - 1)
-        divider = f"─ Details {self.offset + 1}/{pages} "
+        self.page_size = max(1, height - len(lines) - 2)
+        self.offset = min(self.offset, max(0, len(wrapped) - self.page_size))
+        end = min(self.offset + self.page_size, len(wrapped))
+        divider = f"─ Details {self.offset + 1}-{end}/{len(wrapped)} "
         lines.append(Text(divider.ljust(width, "─"), "dim"))
-        lines.extend(wrapped[self.offset * size : (self.offset + 1) * size])
+        lines.extend(wrapped[self.offset : end])
         lines.extend(Text() for _ in range(height - len(lines) - 1))
         escape = "Esc Back" if self.path else "Esc Exit"
+        movement = "↑↓ Select  Enter Open" if self.items else "↑↓ Scroll"
         lines.append(
             Text(
-                f"↑↓ Select  Enter Open  {escape}  q Exit  PgUp/Dn Details  r Refresh",
+                f"{movement}  {escape}  q Exit  PgUp/Dn Details  r Refresh",
                 "bold cyan",
             )
         )
