@@ -209,12 +209,40 @@ use the same device. An exclusive lease excludes other participating jobs
 on that device, including its subresources. An on-demand lease lasts only
 for the command that needs the device. None of these leases protects files.
 
-| Phase | V2: Fusion | V3: New layout |
-| --- | --- | --- |
-| Build | Edit and build without a GPU | Build independently without a GPU |
-| Check outputs | Share GPU 0 | Share GPU 0 |
-| V2 requests timing | Wait for V3 to release GPU 0 | Finish the check and report the mismatch |
-| Measure | Use GPU 0 exclusively | Skip timing because correctness failed |
+In this example, two workers need to edit the same file in V2. V3 can
+build independently. Read from top to bottom to see when each lock is free.
+
+```mermaid
+sequenceDiagram
+    participant B as Agent B
+    participant S as Scheduler
+    participant F as V2 · Fusion
+    participant L as V3 · New layout
+
+    Note over B,L: Build without a GPU
+    par Independent worktrees
+        S->>F: Start worker 1 with the V2 edit lock
+    and
+        S->>L: Start build with the V3 edit lock
+    end
+    B->>S: Request worker 2 with the same V2 lock
+    S-->>B: Lock busy, worker 2 cannot start
+    F-->>S: Worker 1 finishes and releases V2 lock
+    B->>S: Retry worker 2
+    S->>F: Grant V2 lock to worker 2
+    F-->>S: Finish edits and release V2 lock
+    L-->>S: Finish build and release V3 lock
+
+    Note over S,L: Both visits can check outputs on GPU 0
+    S->>F: Grant shared GPU 0
+    S->>L: Grant shared GPU 0
+    F-->>S: Checks pass, release shared lease
+    B->>S: Queue V2 verification with exclusive GPU 0
+    Note over S,L: V2 waits while V3 still holds a shared lease
+    L-->>S: Output mismatch, release shared lease
+    S->>F: Grant exclusive GPU 0 to the verifier
+    F-->>S: Report latency and release GPU 0
+```
 
 An exclusive request waiting in B's queue keeps its place ahead of later
 conflicting requests. Work on other devices can continue. Leases only
