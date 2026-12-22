@@ -192,10 +192,16 @@ The default exploration budget is 100 planning decisions, not 100 experiments.
 ### How a research graph grows
 
 Type `/graph` in an interactive console to open a full-screen, read-only
-browser. Use **↑/↓** to select a visit, path or job and **Enter/→** to
-open it. **Esc/←** goes back one level or returns to the conversation at
+browser. Each visit groups its outgoing **Paths**, its own **Jobs** and
+any queued, failed or interrupted **Assignments** under separate headings.
+Use **↑/↓** to select a visit, path or job and **Enter/→** to
+open it. Inside a job or other leaf, **↑/↓** or **k/j** scrolls the
+details one line at a time. **Esc/←** goes back one level or returns to the conversation at
 the root. **q** exits from any level. **PgUp/PgDn** pages through the
-details and **r** refreshes the snapshot.
+details. The browser refreshes every two seconds; **r** refreshes immediately.
+Live device rows show the job, visit, held or waiting time, device and
+blocker. Open the job for the full list. An older daemon may report
+unknown lease state; a running job does not necessarily hold a device.
 Browsing never confirms a pending action. Piped and JSON output keep the
 text tree.
 
@@ -303,13 +309,13 @@ use the same device. An exclusive lease excludes other participating jobs
 on that device, including its subresources. An on-demand lease lasts only
 for the command that needs the device. None of these leases protects files.
 
-For phone work, request `on-demand` and put `hmz device run --devices
-exclusive:remote:phone-a -- ./measure-pair` inside the driver loop.
-Release after one operation or indivisible timing pair, before preparing,
-waiting or analyzing. Use one phone alias across all transports. `/graph`
-refreshes every two seconds and shows the live holder, waiting requests,
-duration and blocker. A running job may have no device. Missing live
-information from an older daemon is not evidence of an idle device.
+For phone experiments, schedule `on-demand` and put the lease **inside**
+the driver loop. Prepare inputs before acquiring, then run one foreground
+operation (or one inseparable A/B timing pair) with
+`hmz device run --devices exclusive:remote:phone-a -- ./measure-pair`.
+Exit the command before scoring, waiting or preparing the next case.
+Use the same phone alias for ADB and other transports. Do not wrap a
+whole validation suite: the daemon cannot split a running command.
 
 In this example, two workers need to edit the same file in V2. V3 can
 build independently. Read from top to bottom to see when each lock is free.
@@ -370,6 +376,29 @@ Pausing prevents new work from starting in the paused scope. Stopping
 cancels queued work but lets started jobs finish. If B has already stopped,
 ask A to start a new exploration from the last checkpoint and review the
 new plan.
+
+### Monitor and interrupt from another terminal
+
+Use the graph ID in the workspace's `.beyond.json`. These views read a
+single snapshot without calling a model:
+
+```sh
+hmz graph summary GRAPH --json
+hmz graph metrics GRAPH --json
+```
+
+`summary` separates graph-wide counts and accepted candidates from the
+latest run's assignments, findings and blockers. `metrics` keeps worker
+reports and verification measurements separate by job. Put at most 32
+numeric metrics in a report and reference larger tables in its evidence.
+Independent operations on different devices may overlap; never wait for
+another lease while holding one.
+
+`hmz graph stop GRAPH --force` also requests cancellation of this run's
+open turns. It can escalate an ordinary stop. Check `hmz graph status GRAPH`
+until stopped. Cancelled jobs are not experiment failures; old records
+remain unchanged. Check external devices separately: cancelling a turn
+does not guarantee that a remote process exited.
 
 ### Leave and return
 

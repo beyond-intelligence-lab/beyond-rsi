@@ -180,6 +180,7 @@ def planner_turn(
     failures: int,
     *,
     context: PlannerContext | None = None,
+    opened: Callable[[str, str, str], None] | None = None,
     prefix: str = "",
     state: Data | None = None,
 ) -> tuple[str, str]:
@@ -189,12 +190,12 @@ def planner_turn(
         with contextlib.suppress(ValueError, OSError, RuntimeError):
             client.chats.rest(previous["chat"])
     if state is None:
-        return converse(client, repo, agent, prompt, chat)
+        return converse(client, repo, agent, prompt, chat, opened=opened)
     if context is None or not native(agent):
         prompt = prefix + prompt + "State:\n" + json.dumps(state, ensure_ascii=False)
-        return converse(client, repo, agent, prompt, chat)
+        return converse(client, repo, agent, prompt, chat, opened=opened)
     prompt = context.prompt(client, chat, prefix, prompt, state)
-    answer, chat = converse(client, repo, agent, prompt, chat)
+    answer, chat = converse(client, repo, agent, prompt, chat, opened=opened)
     context.delivered(client, chat)
     return answer, chat
 

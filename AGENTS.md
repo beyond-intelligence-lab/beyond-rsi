@@ -96,6 +96,8 @@ just the last conductor message.
 
 | Need | Read-only inspection |
 | --- | --- |
+| Latest run results and graph-wide counts | `hmz graph summary "$G" --json` |
+| Numeric evidence by job across runs | `hmz graph metrics "$G" --json` (separate `report` from `measurement`) |
 | Decisions, failures, verification | `hmz graph history "$G" --json \| jq '.events[-10:]'` |
 | One job and its evidence | `hmz graph status "$G" --json \| jq --arg j "$J" '.jobs[$j] \| {status,outcome,reason,checkpoint,candidate,report:(.report \| (fromjson? // .))}'` |
 | Worker activity | `hmz chat show "$CHAT" --json` using the exact job chat; add `--trace` only when needed |
@@ -145,8 +147,10 @@ quality and memory when available. Missing metrics are unknown, not zero.
 - **Stop:** `hmz graph stop "$G" --json` cancels queued assignments and
   drains started jobs. Check `draining`, its target and remaining jobs.
   Do not steer or relaunch while draining or finalizing. For an explicitly
-  requested interruption verify the job/chat identity before
-  `hmz chat stop "$CHAT"`; check for surviving device work. `hmz graph recover "$G" "$J"`
+  requested interruption of all turns in this exploration, check the run
+  ID and use `hmz graph stop "$G" --force --json`. Wait for `stopped`
+  and check for surviving device work. For one turn only, verify the
+  job/chat identity before `hmz chat stop "$CHAT"`. `hmz graph recover "$G" "$J"`
   only marks a confirmed stopped orphan failed. Never infer failure of the
   experiment from cancellation. Daemon stop/restart affects **all graphs**
   and does not resume explorations; never use it to stop one job.

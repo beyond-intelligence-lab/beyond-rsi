@@ -835,6 +835,79 @@ def test_exploration_budgets_and_stop(
     assert not metered["queue"]
 
 
+def test_force_stop_and_graph_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            """def answer(said):
+    if said.startswith("Graph exploration"):
+        state = json.loads(said.split("State:\\n")[1])
+        if state["run"]["status"] == "finalizing":
+            return '{"op":"done","params":{"summary":"finished"}}'
+        if not state["queue"]:
+            return json.dumps(dict(op="work",params=dict(
+                visit="V1",devices="on-demand",task=state["run"]["message"])))
+        return '{"op":"wait"}'
+    if said.startswith("block"):
+        import time
+        time.sleep(40)
+        return "unexpected"
+    if said.startswith("sample"):
+        assert "0-32 numeric keys" in said
+        return "HMZ_RESULT: "+json.dumps(dict(finding="fast",evidence="log",
+            metrics={"ms":12},proposals=[],outcome="success"))
+    if said.startswith("measure"):
+        commit = re.search(r"verify commit ([a-f0-9]+)", said).group(1)
+        return "PASS "+commit+"\\nHMZ_MEASURE: "+json.dumps(dict(
+            protocol="median",evidence="replay",metrics={"ms":13}))
+""",
+        )
+    )
+
+    def run(op: str, *args: str) -> Any:
+        assert cli.main(["graph", op, "force", *args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    def until(status: str) -> Any:
+        deadline = time.monotonic() + 20
+        while True:
+            state = run("status")
+            if state["run"]["status"] == status and (
+                status != "draining" or state["jobs"].get("J1", {}).get("chat")
+            ):
+                return state
+            assert time.monotonic() < deadline, state["run"]
+            time.sleep(0.1)
+
+    run("init", str(repo))
+    assert run("summary")["latest"] == {}
+    run("visit", "trial", "compare")
+    run("explore", AGENT, "block", "--steps", "1")
+    until("draining")
+    run("stop")
+    run("stop", "--force")
+    stopped = until("stopped")
+    assert stopped["jobs"]["J1"]["status"] == "cancelled"
+    assert run("summary")["latest"]["assignments"] == {"cancelled": 1}
+    run("explore", AGENT, "sample", "--steps", "1")
+    until("limit")
+    check = run("verify", "V1", AGENT, "measure")
+    result = run("summary")
+    assert result["jobs"] == {"cancelled": 1, "worked": 1, "verified": 1}
+    assert result["latest"]["assignments"] == {"worked": 1}
+    assert result["candidates"] == {"V1": check["candidate"]}
+    metrics = run("metrics")
+    assert metrics["revision"] == result["revision"]
+    assert set(metrics["records"]) == {"J2", "J3"}
+    assert metrics["records"]["J2"]["metrics"] == {"ms": 12}
+    assert metrics["records"]["J3"]["source"] == "measurement"
+    assert metrics["records"]["J3"]["metrics"] == {"ms": 13}
+
+
 def test_gpu_planning_and_cancelled_jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -857,7 +930,7 @@ def test_gpu_planning_and_cancelled_jobs(
         if not state["queue"] and "Specify devices" in said:
             return json.dumps(dict(op="work", params=dict(
                 visit="V1", task="cancel", devices="exclusive:gpu:1")))
-        if any(q["status"] == "failed" for q in state["queue"].values()):
+        if any(q["status"] == "cancelled" for q in state["queue"].values()):
             return '{"op":"done"}'
         return '{"op":"wait"}'
     if said.startswith(("cancel", "check snapshot")):
@@ -871,12 +944,12 @@ def test_gpu_planning_and_cancelled_jobs(
         assert os.environ["CUDA_VISIBLE_DEVICES"] == "GPU-a,GPU-b"
         assert "Shared research graph gpu:" in said and "read-only" in said
         assert "Run checks in memory" in said and "daemon persists your reply" in said
-        assert "Previous failure" in said and "HMZ_ASK: approve?" in said
+        assert "Previous cancellation" in said and "HMZ_ASK: approve?" in said
         assert '"prior_task": "cancel"' in said
         commit = re.search(r"verify commit ([a-f0-9]+)", said).group(1)
         return "PASS " + commit + "\\nOperation canceled by user."
     if said.startswith("reuse"):
-        assert "Previous failure" in said and "partial_reply_tail" in said
+        assert "Previous cancellation" in said and "partial_reply_tail" in said
         assert "HMZ_ASK: approve?" not in said and "Operation canceled by user." in said
         return os.environ["CUDA_VISIBLE_DEVICES"]
     if said.startswith("review records"):
@@ -927,7 +1000,7 @@ def test_gpu_planning_and_cancelled_jobs(
         time.sleep(0.1)
     assert state["run"]["status"] == "done"
     [ticket] = state["queue"].values()
-    assert ticket["status"] == "failed"
+    assert ticket["status"] == "cancelled"
     assert ticket["devices"] == "exclusive:gpu:GPU-b"
     assert "cancelled" in ticket["summary"]
     assert state["questions"] == {}
@@ -937,7 +1010,7 @@ def test_gpu_planning_and_cancelled_jobs(
     assert any(e["kind"] == "plan" and e["data"]["op"] == "invalid" for e in events)
     assert events[-1]["kind"] == "failed"
     assert events[-1]["data"]["answer"].startswith("PASS ")
-    assert run("status")["visits"]["V1"]["status"] == "failed"
+    assert run("status")["visits"]["V1"]["status"] == "cancelled"
     assert run("work", "V1", AGENT, "reuse")["answer"] == "GPU-a,GPU-b"
     assert run("verify", "V2", AGENT, "review records J1/J3")["answer"] == "checked"
     result = run("work", "V1", AGENT, "experiment", "--devices", "on-demand")

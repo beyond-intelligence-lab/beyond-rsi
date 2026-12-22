@@ -377,6 +377,29 @@ cancels queued work but lets started jobs finish. If B has already stopped,
 ask A to start a new exploration from the last checkpoint and review the
 new plan.
 
+### Monitor and interrupt from another terminal
+
+Use the graph ID in the workspace's `.beyond.json`. These views read a
+single snapshot without calling a model:
+
+```sh
+hmz graph summary GRAPH --json
+hmz graph metrics GRAPH --json
+```
+
+`summary` separates graph-wide counts and accepted candidates from the
+latest run's assignments, findings and blockers. `metrics` keeps worker
+reports and verification measurements separate by job. Put at most 32
+numeric metrics in a report and reference larger tables in its evidence.
+Independent operations on different devices may overlap; never wait for
+another lease while holding one.
+
+`hmz graph stop GRAPH --force` also requests cancellation of this run's
+open turns. It can escalate an ordinary stop. Check `hmz graph status GRAPH`
+until stopped. Cancelled jobs are not experiment failures; old records
+remain unchanged. Check external devices separately: cancelling a turn
+does not guarantee that a remote process exited.
+
 ### Leave and return
 
 Each repository gets a workspace by default. To keep a separate experiment

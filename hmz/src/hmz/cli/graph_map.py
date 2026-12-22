@@ -23,6 +23,7 @@ _STATES = {
     "verify": ("●", "cyan"),
     "waiting": ("?", "yellow"),
     "failed": ("✗", "red"),
+    "cancelled": ("-", "yellow"),
     "rejected": ("×", "red"),
     "selected": ("→", "cyan"),
     "deferred": ("◇", "yellow"),

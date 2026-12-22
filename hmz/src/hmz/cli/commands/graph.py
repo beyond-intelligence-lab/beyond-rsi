@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from typing import TYPE_CHECKING, Any, cast
 
 from hmz.cli import graph_console
@@ -17,6 +18,71 @@ if TYPE_CHECKING:
     from hmz.cli.tree import Call
 
 
+def _snapshot(command: str, state: dict[str, Any]) -> dict[str, Any]:
+    run = state["run"]
+    jobs = state["jobs"]
+    result = {"revision": state["revision"], "run": run.get("run", "")}
+    if command == "metrics":
+        records: dict[str, Any] = {}
+        for jid, job in jobs.items():
+            source = "measurement" if job.get("measurement") else "report"
+            if not job.get(source):
+                continue
+            data = json.loads(job[source])
+            records[jid] = {
+                "source": source,
+                "visit": job["visit"],
+                "status": job["status"],
+                "candidate": job.get("candidate", ""),
+                "fingerprint": job.get("fingerprint", ""),
+                **{
+                    k: data[k]
+                    for k in ("metrics", "protocol", "outcome", "evidence")
+                    if k in data
+                },
+            }
+        return {**result, "records": records}
+
+    latest = {k: v for k, v in run.items() if k not in {"last", "message", "guidance"}}
+    if run:
+        results: dict[str, Any] = {}
+        for key, item in state["queue"].items():
+            row = {
+                k: item[k]
+                for k in (
+                    "job",
+                    "visit",
+                    "status",
+                    "outcome",
+                    "reason",
+                    "checkpoint",
+                    "waiting_for",
+                )
+                if k in item
+            }
+            job = jobs.get(item.get("job"), {})
+            if job.get("report"):
+                row["finding"] = json.loads(job["report"])["finding"]
+            if item["status"] == "failed":
+                row["error"] = item.get("summary", "")
+            results[key] = row
+        latest["assignments"] = Counter(row["status"] for row in results.values())
+        latest["results"] = results
+    return {
+        **result,
+        "latest": latest,
+        "jobs": Counter(job["status"] for job in jobs.values()),
+        "outcomes": Counter(
+            job["outcome"] for job in jobs.values() if job.get("outcome")
+        ),
+        "candidates": {
+            key: visit["candidate"]
+            for key, visit in state["visits"].items()
+            if visit["status"] in {"verified", "published"} and visit.get("candidate")
+        },
+    }
+
+
 def _run(call: Call) -> None:
     command = call.path[-1]
     params = {
@@ -26,7 +92,12 @@ def _run(call: Call) -> None:
     }
     if command == "explore" and not params.get("continuous"):
         params.pop("continuous", None)
-    result = call.client.graphs.request(command, params)
+    if command == "stop" and not params.get("force"):
+        params.pop("force", None)
+    if command in {"metrics", "summary"}:
+        result = _snapshot(command, call.client.graphs.request("status", params))
+    else:
+        result = call.client.graphs.request(command, params)
     call.answers(result, [json.dumps(result, ensure_ascii=False)])
 
 
@@ -209,7 +280,9 @@ _args = {
     "archive": ("visit",),
     "restore": ("visit",),
     "explore": ("agent", "message", "steps", "continuous", "max_seconds", "max_tokens"),
-    "stop": (),
+    "stop": ("force",),
+    "metrics": (),
+    "summary": (),
     "steer": ("message",),
     "status": (),
     "decide": ("edge", "decision", "reason"),
@@ -235,6 +308,8 @@ _examples = {
     "restore": "V1",
     "explore": 'claude/sonnet "Explore alternatives" --steps 8',
     "stop": "",
+    "metrics": "",
+    "summary": "",
     "steer": '"Focus on memory traffic"',
     "decide": 'E1 selected "Prioritize latency"',
     "status": "",
@@ -260,6 +335,8 @@ _summary = {
     "restore": "restore an archived visit worktree",
     "explore": "start a budgeted or continuous exploration in the daemon",
     "stop": "stop planning, cancel queued work and drain started jobs",
+    "metrics": "list reported metrics and verification measurements by job",
+    "summary": "summarize graph outcomes and the latest exploration",
     "steer": "guide the active exploration",
     "decide": "choose a path for future visits",
     "status": "inspect exploration and pending work",
@@ -287,6 +364,8 @@ _fields = {
     "restore": "visit digest bytes storage",
     "explore": "run status",
     "stop": "run status",
+    "metrics": "revision run records",
+    "summary": "revision run latest jobs outcomes candidates",
     "steer": "run message",
     "decide": "edge decision reason by",
     "status": "revision paused run nodes visits edges jobs questions queue",
@@ -308,6 +387,10 @@ _fields = {
     "resume": "paused",
 }
 _types = {
+    "records": "object",
+    "latest": "object",
+    "outcomes": "object",
+    "candidates": "object",
     "nodes": "object",
     "queue": "object",
     "questions": "object",
@@ -323,6 +406,8 @@ _types = {
 
 
 def _arg(name: str, op: str = "") -> Arg:
+    if name == "force":
+        return Arg(("--force",), "also cancel this exploration's active turns")
     if name == "from_job":
         return Arg(
             ("--from-job",),
@@ -497,7 +582,9 @@ COMMANDS = (
                         ),
                     ),
                     prints="The result as JSON.",
-                    methods=(f"graph.{op}",),
+                    methods=("graph.status",)
+                    if op in {"metrics", "summary"}
+                    else (f"graph.{op}",),
                     run=_run,
                     output=tuple(
                         Field(

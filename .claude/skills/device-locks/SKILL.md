@@ -18,6 +18,8 @@ external restrictions that apply to the experiment; cite their source if
 blocked. Otherwise require no extra approval, receipt, lock file or proof
 of non-interference. A previous request for clearance is not a restriction.
 Daemon leases do not control unrelated processes.
+Independent foreground operations on distinct devices may overlap. Never
+wait for another lease while holding one. Request coupled devices together.
 For autonomous phone work and verification always use `on-demand`.
 Acquire `exclusive:remote:ID` inside the driver loop immediately before
 each device operation. Finish the foreground operation and exit to release
@@ -43,6 +45,7 @@ receives a resolved `HMZ_DEVICE_CONTEXT` and GPU visibility only for its
 lifetime. A fixed job can reuse, not expand, its grant. Never log the job
 token. Use the lease as the source of truth for HMZ coordination.
 
+Keep at most 32 numeric metrics in `HMZ_RESULT`; reference larger tables in evidence.
 `worked` is not an experiment verdict. Ask for `outcome` in `HMZ_RESULT`:
 `success`, `negative` (valid negative result), `partial` or `blocked`.
 The last two require `reason` and `checkpoint`. Identify the prerequisite

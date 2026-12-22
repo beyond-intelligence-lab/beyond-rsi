@@ -16,7 +16,11 @@ hmz-graph - manage research visits and verified results
 *hmz graph explore* _GRAPH_ _AGENT_ _MESSAGE_ [*--steps* _N_ | *--continuous*]
 \[*--max-seconds* _N_] [*--max-tokens* _N_]
 
-*hmz graph stop* _GRAPH_
+*hmz graph stop* _GRAPH_ [*--force*]
+
+*hmz graph metrics* _GRAPH_
+
+*hmz graph summary* _GRAPH_
 
 *hmz graph status* _GRAPH_
 
@@ -186,6 +190,8 @@ For autonomous phone experiments use on-demand and acquire exclusive
 remote access only for one device operation or inseparable timing pair.
 Release before analysis, unrelated work or waiting. Explicit fixed
 job grants retain their original lifetime.
+Independent foreground operations on distinct devices may overlap. Never
+hold a lease while waiting for another; request coupled resources together.
 On a graph with configured GPUs, B must supply devices explicitly for
 each exploration work or verify action. Omission is an invalid plan and
 receives corrective feedback. Direct commands still default to auto.
@@ -245,7 +251,9 @@ objects, multiple or conflicting records are
 not accepted. The original reply is retained.
 An explicit turn cancellation or a final standalone, unquoted notice
 `Info: Operation cancelled by user` (also canceled, optional Info: and
-final period, case insensitive) outside code fails work or verify (400).
+final period, case insensitive) outside code refuses work or verify (400).
+Record cancelled instead of failed for the job and its assignment. Keep
+historical events unchanged.
 Keep the original answer if present. Never accept a partial verdict,
 report or question from such a turn. Reconciliation flags legacy cancelled
 replies for inspection only, without replay or history edits.
@@ -322,6 +330,24 @@ stop ends an active exploration, including while paused, draining or finalizing.
 discards outstanding plans, cancels queued assignments and lets started
 jobs finish. Returns run and status draining; final status stopped.
 It does not pause the graph or cancel unrelated jobs. An idle graph refuses stop.
+With --force also request cancellation of this exploration's open planning,
+decision, work and verification turns, including those still starting.
+This may escalate a draining stop. Still wait for settlement before reporting
+stopped. This is not an OS kill or a guarantee about external processes.
+
+metrics and summary each read one graph status snapshot without starting
+a model. Both return revision and run (latest run ID or empty string).
+metrics returns records across the graph keyed by job: visit, status,
+candidate, fingerprint, source (report or measurement), numeric metrics,
+evidence and available protocol or outcome. Omit jobs without a record.
+Never combine measurements or infer verification from a worker report.
+summary returns graph-wide job status counts (jobs), outcome counts
+(outcomes), verified or published visit IDs mapped to commits (candidates),
+and latest (run state, budgets, reason, errors, summary and checkpoint when
+available, assignment status counts and per-assignment results with job,
+visit, status, outcome, reason, checkpoint, finding or error when available).
+No run yields empty latest. Do not infer experiment failure from cancellation.
+
 Decision, time and token limits stop new assignments, not already queued
 or running work. After those assignments settle, status changes to
 finalizing. B receives their results and the limit reason and may make
@@ -344,6 +370,9 @@ deferred or rejected with a reason, overriding B for future traversal
 without undoing existing visits. Both wake a waiting conductor.
 
 # OPTIONS
+
+*--force*
+	Cancel the active exploration's turns in addition to stopping planning.
 
 *-h*, *--help*
 	Show help and exit.

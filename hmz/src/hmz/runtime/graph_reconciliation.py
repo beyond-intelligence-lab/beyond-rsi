@@ -11,7 +11,7 @@ from hmz.runtime.graph_research import measurement_fields, report_fields
 
 def _changes(data: Fields, job: Fields, state: Event, latest: str) -> Fields:
     answer = data["answer"]
-    if data["status"] == "failed":
+    if data["status"] in {"failed", "cancelled"}:
         return {"change": "inspect", "reason": data["error"]}
     check_completion(answer)
     if data.get("visit") != job["visit"] or data["status"] != job["status"]:

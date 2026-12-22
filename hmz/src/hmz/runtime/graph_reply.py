@@ -65,6 +65,10 @@ def _lines(lines: list[str]) -> Iterator[tuple[int, str]]:
                 yield index, lines[index].strip()
 
 
+class TurnCancelledError(ValueError):
+    """A stopped turn is not a completed experiment."""
+
+
 def check_completion(answer: str) -> None:
     """Some providers return a cancellation notice as a successful text result."""
     lines = answer.rstrip().splitlines()
@@ -73,7 +77,9 @@ def check_completion(answer: str) -> None:
         and _CANCELLED.fullmatch(lines[-1].strip())
         and any(index == len(lines) - 1 for index, _ in _lines(lines))
     ):
-        raise ValueError("Agent turn cancelled; partial output is not a completed job.")
+        raise TurnCancelledError(
+            "Agent turn cancelled; partial output is not a completed job."
+        )
 
 
 def parse_reply(answer: str | Reply) -> Reply:

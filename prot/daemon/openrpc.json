@@ -9375,10 +9375,11 @@
     {
       "name": "graph.stop",
       "summary": "End an active exploration, including while paused, draining or finalizing.",
-      "description": "Discard pending plans, cancel queued assignments and drain started jobs to stopped. Leave graph pauses and unrelated jobs unchanged. Unknown or idle graph: 400.",
+      "description": "Discard pending plans, cancel queued assignments and drain started jobs to stopped. With force, also request cancellation of this exploration's planning, decision and job turns, including in-flight starts. Can escalate a draining stop. Not an OS kill. Leave graph pauses and unrelated jobs unchanged. Unknown or idle graph: 400.",
       "paramStructure":"by-name",
       "params":[
         {"name":"graph","required":true,"schema":{"type":"string"}},
+        {"name":"force","schema":{"type":"boolean","default":false}},
         {"name":"idem","schema":{"$ref":"#/components/schemas/Idem"}}
       ],
       "result":{"name":"stop","schema":{"type":"object","required":["run","status"],"properties":{"run":{"type":"string"},"status":{"type":"string","enum":["draining"]}}}},
@@ -9979,7 +9980,7 @@
     },
     {
       "name": "graph.work",
-      "summary": "Run an independent chat in the visit and wait. Explicit turn cancellation or a final standalone unquoted notice outside code matching (case-insensitive) 'Info: Operation cancelled by user' (also canceled, optional Info: and final period) fails the job (400); retain any answer without accepting partial results or questions. Legacy cancelled replies are inspection-only in reconciliation.",
+      "summary": "Run an independent chat in the visit and wait. Explicit turn cancellation or a final standalone unquoted notice outside code matching (case-insensitive) 'Info: Operation cancelled by user' (also canceled, optional Info: and final period) refuses the call (400) and records cancelled on the job and assignment; retain any answer without accepting partial results or questions. Legacy cancelled replies are inspection-only in reconciliation.",
       "description": "Run an independent chat in the visit and wait. Optional lock excludes other holders in this graph. Returns job, visit, status, answer, chat and candidate (empty). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. Subsequent tasks receive replies. HMZ_RESULT: JSON per research-result.schema.json adds an unverified report and up to four deferred proposals. Markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail. Deduplicate proposals by source visit and normalized target.",
       "paramStructure": "by-name",
       "params": [
@@ -10071,7 +10072,7 @@
     },
     {
       "name": "graph.verify",
-      "summary": "Snapshot nonignored work and verify in a fresh read-only chat. Cancellation as in graph.work fails the job (400) even with a partial PASS; retain any answer without accepting results or questions. Legacy cancelled replies are inspection-only in reconciliation.",
+      "summary": "Snapshot nonignored work and verify in a fresh read-only chat. Cancellation as in graph.work records cancelled (400) even with a partial PASS; retain any answer without accepting results or questions. Legacy cancelled replies are inspection-only in reconciliation.",
       "description": "Snapshot nonignored work and verify in a fresh read-only chat. One standalone PASS <exact commit> with no conflicting PASS or FAIL verifies, otherwise rejected. A heading or emphasized FAIL also conflicts; formatted PASS never grants acceptance. Returns job, visit, status, answer, chat and candidate. Optional HMZ_MEASURE: JSON per graph-measurement.schema.json adds measurement (JSON string) to result and projected job, bound to candidate and fingerprint. Verdicts and markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail the job (400). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. After a reply only verify is admitted for this visit and reuses the exact candidate.",
       "paramStructure": "by-name",
       "params": [

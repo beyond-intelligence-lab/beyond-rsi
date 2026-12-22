@@ -55,7 +55,7 @@ def settlement_pending(view: Event) -> bool:
     return any(
         item["status"] == "running"
         and view["jobs"][item["job"]]["status"]
-        in {"worked", "verified", "rejected", "failed"}
+        in {"worked", "verified", "rejected", "failed", "cancelled"}
         for item in view["queue"].values()
     )
 
