@@ -7,6 +7,8 @@ import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from hmz.runtime.graph import Event, Fields
 
 _LIST_LIMIT = 256
@@ -20,7 +22,7 @@ _FIELDS = {
 _INPUTS = r"(?:apply|adapt|reference):J[1-9][0-9]*"
 
 
-def attribution(params: Fields, state: Event) -> Fields:
+def attribution(params: Mapping[str, object], state: Event) -> Fields:
     """Validate references at edge creation. Later decisions only update by/reason."""
     result: Fields = {}
     for key, pattern in _FIELDS.items():
@@ -54,7 +56,7 @@ def attribution(params: Fields, state: Event) -> Fields:
     return result
 
 
-def freeze_inputs(state: Event, value: str, base: str) -> str:
+def freeze_inputs(state: Event, value: object, base: str) -> str:
     """Resolve against earlier completed reviews only, before creating the child."""
     if (
         not isinstance(value, str)

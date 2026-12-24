@@ -912,7 +912,7 @@ class SessionBase(ABC):
         self._meter.spend(usage, turn=turn)
         self._agent._meter.spend(usage, turn=turn)
         if self._agent.backend == "codex" and usage.total and (ident := self.named):
-            from .usage import ADAPTERS
+            from hmz.sessions.usage import ADAPTERS
 
             with contextlib.suppress(OSError, ValueError):
                 config = self._agent.config

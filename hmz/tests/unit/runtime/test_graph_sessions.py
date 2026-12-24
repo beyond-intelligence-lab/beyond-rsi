@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from hmz.runtime.graph_sessions import PlannerContext, converse, planner_turn
+from hmz.runtime.graph_sessions import PlannerContext, planner_turn
+from hmz.sessions.graph import converse
 
 
 def test_planner_prepend_and_refresh_on_compaction_or_session_change() -> None:
@@ -143,17 +144,17 @@ def test_stream_reports_only_foreground_text_and_tools() -> None:
         {"type": "event", "kind": "result", "text": "final"},
     ]
     progress = MagicMock()
-    with patch(
-        "hmz.coganchor.agents.acp.GRAPH_STREAM", "Graph console A. Stream reply text. "
-    ):
-        answer = converse(
-            client,
-            "/repo",
-            "copilot/test",
-            "Graph console A. hello",
-            "chat",
-            progress=progress,
-        )
+    answer = converse(
+        client,
+        "/repo",
+        "copilot/test",
+        "Graph console A. hello",
+        "chat",
+        progress=progress,
+    )
+    client.chats.ask.assert_called_once_with(
+        "chat", "Graph console A. Stream reply text. hello"
+    )
     assert answer == ("final", "chat")
     assert [call.args for call in progress.call_args_list] == [
         ("tool", "Read docs"),

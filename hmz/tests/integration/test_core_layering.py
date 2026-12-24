@@ -75,6 +75,7 @@ ALLOWED: dict[str, set[str]] = {
         "hmz.reach.ssh",
         "hmz.reach.unix",
         "hmz.rpc",
+        "hmz.sessions.usage",
     },
     # What is true of one coding agent CLI: facts, under every layer that reads one.
     "hmz.harnessdrivers.profile": set(),
@@ -93,7 +94,14 @@ ALLOWED: dict[str, set[str]] = {
     },
     # An env driver, imported and called here: the driver API's models, and the flow API's
     # errors a driver raises, raised again here.
-    "hmz.runtime": {"hmz.envdrivers", "hmz.flows", "hmz.rpc"},
+    "hmz.runtime": {
+        "hmz.envdrivers",
+        "hmz.flows",
+        "hmz.rpc",
+        "hmz.sessions.client",
+        "hmz.sessions.graph",
+        "hmz.sessions.usage",
+    },
     "hmz.runtime.kept": {"hmz.coganchor.backends"},
     "hmz.runtime.settings": {"hmz.runtime.kept"},
     "hmz.runtime.epic": {"hmz.coganchor", "hmz.runtime.tracing"},
@@ -203,6 +211,7 @@ ALLOWED: dict[str, set[str]] = {
         "hmz.reach.routes",
         "hmz.rpc",
         "hmz.runtime",
+        "hmz.sessions.client",
         # The languages `settings.set` takes the terminal interface's to be said in.
         "hmz.words",
     },
@@ -249,11 +258,31 @@ ALLOWED: dict[str, set[str]] = {
     # The command line: a client of the daemon, through the SDK, which says what `hmz.words`
     # says; and `hmz migrate`, with the notice and the offer before a command, of an earlier
     # release's storage.
-    "hmz.cli": {"hmz.migration", "hmz.sdk", "hmz.words"},
+    "hmz.cli": {
+        "hmz.migration",
+        "hmz.sdk",
+        "hmz.words",
+        "hmz.sessions.graph",
+        "hmz.sessions.codex_rates",
+    },
     # What the command line and the terminal interface say: texts, and nothing that runs.
     "hmz.words": set(),
     # A client of a daemon: its socket and JSON-RPC, and the flow API's budget and kinds.
-    "hmz.sdk": {"hmz.flows", "hmz.reach", "hmz.rpc"},
+    "hmz.sdk": {
+        "hmz.flows",
+        "hmz.reach",
+        "hmz.rpc",
+        "hmz.sessions.chats",
+        "hmz.sessions.client",
+        "hmz.sessions.family",
+    },
+    # The same chat operations for a client and a graph job, independent of either.
+    "hmz.sessions": {
+        "hmz.reach.daemons",
+        "hmz.reach.local",
+        "hmz.reach.unix",
+        "hmz.rpc",
+    },
     # The page's server: its files, and bridges to daemons over their routes.
     "hmz.web": {"hmz.reach", "hmz.rpc"},
 }
@@ -274,6 +303,7 @@ SPLIT: dict[str, tuple[str, ...]] = {
         "hmz.migration",
         "hmz.reach",
         "hmz.rpc",
+        "hmz.sessions",
         "hmz.trust",
         "hmz.words",
     ),
@@ -1133,6 +1163,7 @@ def _loaded(*statements: str) -> set[str]:
         "hmz.coganchor",
         "hmz.daemon",
         "hmz.connector",
+        "hmz.sessions",
         "hmz.sdk",
         "hmz.cli",
         "hmz.migration",
@@ -1161,3 +1192,25 @@ def test_reading_an_exec_line_loads_neither_the_interface_nor_the_daemon() -> No
     assert not {one for one in loaded if _covers("hmz.daemon", one)}, loaded
     # Nor the move of an earlier release's storage, which only a line that names a flow notes.
     assert not {one for one in loaded if _covers("hmz.migration", one)}, loaded
+
+
+@pytest.mark.parametrize(
+    ("entry", "forbidden"),
+    [
+        ("hmz.cli.graph_console", ("hmz.daemon", "hmz.runtime", "hmz.coganchor")),
+        ("hmz.daemon.api.graph", ("hmz.cli", "hmz.sdk")),
+        (
+            "hmz.sessions.graph",
+            ("hmz.cli", "hmz.sdk", "hmz.daemon", "hmz.runtime", "hmz.coganchor"),
+        ),
+    ],
+)
+def test_graph_entry_points_load_independently(
+    entry: str, forbidden: tuple[str, ...]
+) -> None:
+    """Exercise transitive imports in a clean interpreter on either side of the wire."""
+    loaded = _loaded(f"import {entry}")
+    assert entry in loaded
+    assert not {
+        name for name in loaded if any(_covers(root, name) for root in forbidden)
+    }

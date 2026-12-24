@@ -16,8 +16,8 @@ from hmz.cli import graph_console
 from hmz.cli.tree import Call
 from hmz.model.accounts import name_refused
 from hmz.model.graph import DEFAULT_AGENT
-from hmz.rpc import Code
 from hmz.sdk import Refused
+from hmz.sdk.families.graphs import METHOD_NOT_FOUND
 
 
 def _default_account(home: Path) -> str:
@@ -145,7 +145,6 @@ def _status(info: dict[str, Any]) -> None:
 def _daemon(argv: list[str]) -> int:
     from hmz import where
     from hmz.reach import dial
-    from hmz.rpc import Closed
     from hmz.sdk.client import Client
 
     parser = argparse.ArgumentParser(prog="beyond daemon", allow_abbrev=False)
@@ -175,14 +174,7 @@ def _daemon(argv: list[str]) -> int:
         if action == "stop":
             print("beyond daemon: stopped")
             return 0
-    try:
-        replacement = Client.local(kind="cli")
-    except OSError as error:
-        # Retry a lost hello once, never the drain or a protocol refusal.
-        if not isinstance(getattr(error.__cause__, "__cause__", None), Closed):
-            raise
-        replacement = Client.local(kind="cli")
-    with replacement as client:
+    with Client.after_drain() as client:
         ready = client.hosts.daemon_status()
     if ready["state"] != "running" or ready["mode"] != "on-demand":
         raise Refused("No replacement on-demand daemon is ready.")
@@ -201,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
             message = (
                 "This daemon does not support lifecycle management. "
                 "Finish active work and stop it through its original launcher."
-                if isinstance(error, Refused) and error.code == Code.METHOD_NOT_FOUND
+                if isinstance(error, Refused) and error.code == METHOD_NOT_FOUND
                 else str(error)
             )
             print(f"beyond daemon: {message}", file=sys.stderr)
@@ -283,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 report = call.client.call("graph.doctor", {})
             except Refused as error:
-                if error.code == Code.METHOD_NOT_FOUND:
+                if error.code == METHOD_NOT_FOUND:
                     raise ValueError(
                         "The running daemon predates doctor. Close idle HMZ clients "
                         "and retry after the daemon exits."

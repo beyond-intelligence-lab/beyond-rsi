@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from hmz import atomic, places
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Generator, Mapping
     from pathlib import Path
 
 # Local launch budget, in processes (GitHub counts HTTP requests). Allow parallel
@@ -41,14 +41,14 @@ _RETRY = re.compile(r"retry-after[\"':\s=]+(\d{1,7})\b", re.IGNORECASE)
 
 @dataclass
 class _Window:
-    starts: list[float] = field(default_factory=list)
+    starts: list[float] = field(default_factory=list[float])
     pause: float = 0.0
     probe: float = 0.0
     failures: int = 0
 
 
 @contextlib.contextmanager
-def _cache_dir(scratch: str) -> Iterator[int]:
+def _cache_dir(scratch: str) -> Generator[int]:
     """Follow the local fence's XDG cache redirection, never a worker's symlinks."""
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
     with contextlib.ExitStack() as stack:
@@ -191,7 +191,7 @@ class CopilotStarts:
         self._until = 0.0
 
     @contextlib.contextmanager
-    def _locked(self) -> Iterator[_Window]:
+    def _locked(self) -> Generator[_Window]:
         # Never hold a lock over sleep, process startup, or an ACP round trip.
         import fcntl
 
@@ -240,7 +240,7 @@ class CopilotStarts:
     @contextlib.contextmanager
     def opening(
         self, sleep: Callable[[float], bool], notice: Callable[[str], None]
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         reported = False
         while True:
             delay, probe = self._reserve()

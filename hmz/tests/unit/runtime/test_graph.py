@@ -8,6 +8,13 @@ from unittest.mock import patch
 
 import pytest
 
+from hmz.runtime.flowing.graph_pool import (
+    CapacityError,
+    DeviceBusyError,
+    Pool,
+    devices,
+    profile,
+)
 from hmz.runtime.graph import Event, admit, overview, project, verdict
 from hmz.runtime.graph_decisions import (
     autonomous_reply,
@@ -16,13 +23,6 @@ from hmz.runtime.graph_decisions import (
     evidence,
     permission,
     settlement_pending,
-)
-from hmz.runtime.graph_pool import (
-    CapacityError,
-    DeviceBusyError,
-    Pool,
-    devices,
-    profile,
 )
 from hmz.runtime.graph_reconciliation import reconciliation
 from hmz.runtime.graph_reply import decision, record
@@ -898,7 +898,7 @@ def test_report_artifact_ids_must_be_unique_and_confined() -> None:
         ["a.py"],
         ["a/b.md"],
     ):
-        body = {
+        body: dict[str, object] = {
             "finding": "measured",
             "evidence": "report",
             "metrics": {},

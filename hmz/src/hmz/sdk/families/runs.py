@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Final
 
+from hmz.sdk.client import Client
+
 from . import Family
 
 if TYPE_CHECKING:
@@ -112,7 +114,7 @@ class Imported:
     """Why it cannot, "" where it can."""
 
 
-class Runs(Family):
+class Runs(Family[Client]):
     """Recorded epics: listed, read back, traced, exported, imported."""
 
     METHODS: ClassVar = (

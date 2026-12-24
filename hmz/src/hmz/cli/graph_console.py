@@ -25,9 +25,9 @@ from hmz.cli import graph_map, graph_usage, graph_views
 from hmz.model.agents import parted
 from hmz.model.graph import PARALLEL_GUIDANCE, parallel_context
 from hmz.model.graph_guides import OBSERVER
-from hmz.rpc import Code, RpcError
-from hmz.runtime.graph_sessions import converse, native, snapshots, totals
 from hmz.sdk import Refused
+from hmz.sdk.families.graphs import CONFLICT
+from hmz.sessions.graph import converse, native, snapshots, totals
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -169,7 +169,7 @@ def _report(
                 f"Parallelism: {json.dumps(_parallelism(state), ensure_ascii=False)}"
             )
             reply, session = converse(client, repo, agent, prompt, chat)
-    except (ValueError, OSError, RuntimeError, RpcError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         future.set_exception(error)
     else:
         future.set_result((reply, session, prompt))
@@ -360,7 +360,7 @@ def _accounting(
         )
     )
     if backend == "codex":
-        from hmz.coganchor.agents.codex_rates import current
+        from hmz.sessions.codex_rates import current
 
         card = current()
         model, _ = parted(agent.partition("/")[2])
@@ -922,7 +922,7 @@ class Console:
                         try:
                             client.chats.stop(workspace, slot)
                         except Refused as error:
-                            if error.code != Code.CONFLICT:
+                            if error.code != CONFLICT:
                                 raise
                             # A new host can be attached before its first turn opens.
                             wait((result,), timeout=0.1)
@@ -988,7 +988,7 @@ class Console:
                 if not snapshots(self.call.client, chat):
                     self.count("background_input", prompt)
                     self.count("background_output", reply)
-            except (ValueError, OSError, RuntimeError, RpcError) as error:
+            except (ValueError, OSError, RuntimeError) as error:
                 self.record_error("background", error)
                 reply = f"{error}\n" + "\n".join(n[2] for n in self.batch)
             if self.terminal:

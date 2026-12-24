@@ -1724,6 +1724,10 @@ the job context as JSON
 | `job` | `string` | Job identifier. |
 | `devices` | `string` | Job allocation. |
 | `gpu_allowlist` | `string` | Configured GPU UUIDs. |
+| `guidance_revision` | `string` | Latest steer event number. |
+| `guidance_read` | `string` | Last polled event number. |
+| `guidance` | `string` | Latest guidance for this run. |
+| `guidance_truncated` | `string` | True for a clipped update. |
 
 ### hmz device run
 
@@ -3694,7 +3698,9 @@ hmz graph run GRAPH AGENT MESSAGE --steps N [options]
 hmz graph archive GRAPH VISIT
 hmz graph restore GRAPH VISIT
 hmz graph explore GRAPH AGENT MESSAGE [options]
-hmz graph stop GRAPH
+hmz graph stop GRAPH [options]
+hmz graph metrics GRAPH
+hmz graph summary GRAPH
 hmz graph steer GRAPH MESSAGE
 hmz graph status GRAPH
 hmz graph decide GRAPH EDGE DECISION REASON
@@ -3708,7 +3714,7 @@ hmz graph init GRAPH REPO
 hmz graph show GRAPH
 hmz graph history GRAPH
 hmz graph visit GRAPH NODE GOAL [options]
-hmz graph edge GRAPH SOURCE TARGET REASON DECISION
+hmz graph edge GRAPH SOURCE TARGET REASON DECISION [options]
 hmz graph work GRAPH VISIT AGENT TASK [options]
 hmz graph verify GRAPH VISIT AGENT TASK [options]
 hmz graph publish GRAPH VISIT
@@ -3911,12 +3917,13 @@ The result as JSON.
 Stop planning, cancel queued work and drain started jobs.
 
 ```text
-hmz graph stop GRAPH
+hmz graph stop GRAPH [options]
 ```
 
 | Argument or option | What it is |
 | --- | --- |
 | `GRAPH` | Graph. |
+| `--force` | Also cancel this exploration's active turns. |
 
 | Example | What it does |
 | --- | --- |
@@ -3928,6 +3935,60 @@ The result as JSON.
 | --- | --- | --- |
 | `run` | `string` | Run. |
 | `status` | `string` | Status. |
+
+### hmz graph metrics
+
+List reported metrics and verification measurements by job.
+
+```text
+hmz graph metrics GRAPH
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph metrics demo` | List reported metrics and verification measurements by job. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `revision` | `integer` | Revision. |
+| `run` | `string` | Run. |
+| `records` | `object` | Records. |
+| `commands` | `object` | Commands. |
+
+### hmz graph summary
+
+Summarize graph outcomes and the latest exploration.
+
+```text
+hmz graph summary GRAPH
+```
+
+| Argument or option | What it is |
+| --- | --- |
+| `GRAPH` | Graph. |
+
+| Example | What it does |
+| --- | --- |
+| `hmz graph summary demo` | Summarize graph outcomes and the latest exploration. |
+
+The result as JSON.
+
+| `--json` field | Type | What it holds |
+| --- | --- | --- |
+| `revision` | `integer` | Revision. |
+| `run` | `string` | Run. |
+| `latest` | `object` | Latest. |
+| `jobs` | `object` | Jobs. |
+| `outcomes` | `object` | Outcomes. |
+| `candidates` | `object` | Candidates. |
+| `origins` | `object` | Origins. |
+| `mechanisms` | `object` | Mechanisms. |
 
 ### hmz graph steer
 
@@ -3982,6 +4043,7 @@ The result as JSON.
 | `jobs` | `object` | Jobs. |
 | `questions` | `object` | Questions. |
 | `queue` | `object` | Queue. |
+| `lineage` | `list` | Lineage. |
 
 ### hmz graph decide
 
@@ -4219,6 +4281,7 @@ The result as JSON.
 | `profile` | `object` | Profile. |
 | `feedback` | `object` | Feedback. |
 | `questions` | `object` | Questions. |
+| `lineage` | `list` | Lineage. |
 
 ### hmz graph history
 
@@ -4258,6 +4321,7 @@ hmz graph visit GRAPH NODE GOAL [options]
 | `--via VIA` | Selected edge. |
 | `--after AFTER` | Required published visits. |
 | `--from-job JOB` | Inherit a verification candidate with --via. |
+| `--inputs LIST` | Additional reviewed sources e.g. adapt:J2,reference:J3. |
 
 | Example | What it does |
 | --- | --- |
@@ -4276,13 +4340,14 @@ The result as JSON.
 | `after` | `string` | After. |
 | `from_job` | `string` | From_job. |
 | `shared` | `string` | Shared. |
+| `inputs` | `string` | Inputs. |
 
 ### hmz graph edge
 
 Record a path from a visit or another edge.
 
 ```text
-hmz graph edge GRAPH SOURCE TARGET REASON DECISION
+hmz graph edge GRAPH SOURCE TARGET REASON DECISION [options]
 ```
 
 | Argument or option | What it is |
@@ -4292,6 +4357,11 @@ hmz graph edge GRAPH SOURCE TARGET REASON DECISION
 | `TARGET` | Target. |
 | `REASON` | Reason. |
 | `DECISION` | Decision. One of `selected`, `deferred`, `rejected`. |
+| `--origin ROLE` | Idea source: user, operator, B, worker or joint. |
+| `--source-events LIST` | Comma-separated earlier event numbers. |
+| `--parent-jobs LIST` | Comma-separated measured parent jobs. |
+| `--mechanism KIND` | New, combination, tuning or measurement. |
+| `--falsification TEST` | Evidence that would refute the hypothesis. |
 
 | Example | What it does |
 | --- | --- |
@@ -4306,6 +4376,11 @@ The result as JSON.
 | `target` | `string` | Target. |
 | `reason` | `string` | Reason. |
 | `decision` | `string` | Decision. |
+| `origin` | `string` | Origin. |
+| `source_events` | `string` | Source_events. |
+| `parent_jobs` | `string` | Parent_jobs. |
+| `mechanism` | `string` | Mechanism. |
+| `falsification` | `string` | Falsification. |
 
 ### hmz graph work
 
@@ -4342,6 +4417,9 @@ The result as JSON.
 | `reason` | `string` | Reason. |
 | `checkpoint` | `string` | Checkpoint. |
 | `commands` | `string` | Commands. |
+| `attachments` | `string` | Attachments. |
+| `guidance_revision` | `string` | Guidance_revision. |
+| `guidance_read` | `string` | Guidance_read. |
 
 ### hmz graph verify
 
@@ -4375,6 +4453,8 @@ The result as JSON.
 | `status` | `string` | Status. |
 | `measurement` | `string` | Measurement. |
 | `commands` | `string` | Commands. |
+| `guidance_revision` | `string` | Guidance_revision. |
+| `guidance_read` | `string` | Guidance_read. |
 
 ### hmz graph publish
 

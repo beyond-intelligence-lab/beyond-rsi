@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from hmz.model.graph import origin
 from hmz.runtime.graph_reply import Reply, parse_reply
 
 type Fields = dict[str, str]
@@ -114,13 +115,6 @@ def project(events: list[Event]) -> Event:
         "jobs": jobs,
         "paused": paused,
     }
-
-
-def origin(edges: dict[str, Fields], source: str) -> str:
-    """Trace edge-on-edge proposals to their originating visit."""
-    while source in edges:
-        source = edges[source]["source"]
-    return source
 
 
 def overview(events: list[Event], state: Event, *, live: bool) -> Event:

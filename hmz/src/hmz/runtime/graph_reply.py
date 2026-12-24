@@ -13,7 +13,11 @@ if TYPE_CHECKING:
     from markdown_it import MarkdownIt
     from markdown_it.rules_inline import StateInline
 
-_MARKER = re.compile(r"^HMZ_(ASK|ANSWER|RESULT|MEASURE):[ \t]*")
+# Prompts, validation and replay must use the same record names.
+_PREFIX = "HMZ_"
+_KINDS = ("ASK", "ANSWER", "RESULT", "MEASURE")
+ASK, ANSWER, RESULT, MEASURE = (_PREFIX + kind for kind in _KINDS)
+_MARKER = re.compile(rf"^{_PREFIX}({'|'.join(_KINDS)}):[ \t]*")
 _VERDICT = re.compile(r"^(?:PASS|FAIL)\b")
 _FORMATTED_FAIL = re.compile(r"^(?:#{1,6}\s+)?[*_]{0,3}FAIL(?:\b|_)")
 _ABSTAIN = re.compile(r"^ABSTAIN\b", re.IGNORECASE)
@@ -99,7 +103,7 @@ def parse_reply(answer: str | Reply) -> Reply:
         if marker:
             if {marker[1], match[1]} == {"RESULT", "ASK"}:
                 raise ValueError(
-                    "Expected one record. Conflicting HMZ_RESULT and HMZ_ASK. "
+                    f"Expected one record. Conflicting {RESULT} and {ASK}. "
                     "Inspect the retained reply "
                     "without repeating work. Return only a report with reason and "
                     "checkpoint if blocked, or only a question if a decision is needed."
@@ -134,7 +138,7 @@ def decision(answer: str) -> str:
     if _ABSTAIN.match(answer.strip()) or (kind == "ANSWER" and _ABSTAIN.match(text)):
         raise ValueError("B abstained.")
     if kind != "ANSWER":
-        raise ValueError("Expected one HMZ_ANSWER: decision.")
+        raise ValueError(f"Expected one {ANSWER}: decision.")
     return text
 
 

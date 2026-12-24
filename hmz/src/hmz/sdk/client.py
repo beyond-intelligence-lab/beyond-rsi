@@ -12,7 +12,7 @@ from __future__ import annotations
 import functools
 from typing import TYPE_CHECKING
 
-from hmz.reach.daemons import Client as Session
+from hmz.sessions.client import ChatClient
 
 if TYPE_CHECKING:
     from hmz.reach.daemons import Remotes
@@ -44,51 +44,24 @@ if TYPE_CHECKING:
 
 __all__ = ["Client"]
 
-#: How long this machine's daemon is given to take the session.
-_PATIENCE = 10.0
-
 #: How long is waited before a daemon on its way up is asked for again.
 _AGAIN = 0.2
 
 
-class Client(Session):
+class Client(ChatClient):
     """One session with one daemon; a context manager, closed to end it."""
 
     @classmethod
-    def local(
-        cls, *, name: str = "", kind: Kind = "sdk", newest: bool = False
-    ) -> Client:
-        """A session with this machine's daemon over `unix:`, started where none runs.
+    def after_drain(cls) -> Client:
+        """Reconnect after a drain, retrying only a lost handshake once."""
+        from hmz.rpc import Closed
 
-        Ai-chan (`kind` `ai-chan`) reaches it over the scoped link `HUMANIZE_AICHAN_LINK`
-        names instead, and starts no daemon.
-
-        Args:
-          name: What this client is called, "" for this machine's host name.
-          kind: What it is: `sdk`, `cli`, `tui`, `ai-chan`.
-          newest: Whether hello asks the daemon to learn the newest release first, where it
-            never did, so that `newer` says which is: a few seconds at most.
-
-        Raises:
-          OSError: If the daemon cannot be reached or started, or speaks another protocol --
-            `EADDRINUSE`, saying so -- and, for `ai-chan`, where no scoped link is named.
-        """
-        from hmz.rpc.pipe import SocketPipe
-
-        if kind == "ai-chan":
-            from hmz.reach.unix import linked
-
-            one = linked()
-        else:
-            from hmz import where
-            from hmz.reach.local import start
-
-            start()
-            one = where.connects(where.at(), _PATIENCE)
-        one.settimeout(None)
-        return cls.over(
-            SocketPipe(one, trusted=True), name=name, kind=kind, newest=newest
-        )
+        try:
+            return cls.local(kind="cli")
+        except OSError as error:
+            if not isinstance(getattr(error.__cause__, "__cause__", None), Closed):
+                raise
+        return cls.local(kind="cli")
 
     #: What reached the daemon of a client made by :meth:`named`, closed with it.
     _remotes: Remotes | None = None

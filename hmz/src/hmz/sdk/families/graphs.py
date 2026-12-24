@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+from hmz.rpc import Code
 from hmz.sdk.families import Family
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+
+METHOD_NOT_FOUND = Code.METHOD_NOT_FOUND
+CONFLICT = Code.CONFLICT
 
 
 class Graphs(Family):

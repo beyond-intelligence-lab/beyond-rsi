@@ -1,0 +1,99 @@
+{
+ "entries": [
+  {
+   "wants": "use the current graph job's device allocation",
+   "where": "text of `hmz device --help`",
+   "text": "use the current graph job's device allocation"
+  },
+  {
+   "wants": "inspect the job's device allocation",
+   "where": "text of `hmz device --help`",
+   "text": "inspect the job's device allocation"
+  },
+  {
+   "wants": "the job context as JSON",
+   "where": "text of `hmz device --help`",
+   "text": "the job context as JSON"
+  },
+  {
+   "wants": "show the job allocation",
+   "where": "text of `hmz device --help`",
+   "text": "show the job allocation"
+  },
+  {
+   "wants": "graph name",
+   "where": "text of `hmz device --help`",
+   "text": "graph name"
+  },
+  {
+   "wants": "job identifier",
+   "where": "text of `hmz device --help`",
+   "text": "job identifier"
+  },
+  {
+   "wants": "job allocation",
+   "where": "text of `hmz device --help`",
+   "text": "job allocation"
+  },
+  {
+   "wants": "configured GPU UUIDs",
+   "where": "text of `hmz device --help`",
+   "text": "configured GPU UUIDs"
+  },
+  {
+   "wants": "latest steer event number",
+   "where": "text of `hmz device --help`",
+   "text": "latest steer event number"
+  },
+  {
+   "wants": "last polled event number",
+   "where": "text of `hmz device --help`",
+   "text": "last polled event number"
+  },
+  {
+   "wants": "latest guidance for this run",
+   "where": "text of `hmz device --help`",
+   "text": "latest guidance for this run"
+  },
+  {
+   "wants": "true for a clipped update",
+   "where": "text of `hmz device --help`",
+   "text": "true for a clipped update"
+  },
+  {
+   "wants": "run a foreground command with device leases",
+   "where": "text of `hmz device --help`",
+   "text": "run a foreground command with device leases"
+  },
+  {
+   "wants": "the foreground command's output",
+   "where": "text of `hmz device --help`",
+   "text": "the foreground command's output"
+  },
+  {
+   "wants": "shared or exclusive devices",
+   "where": "text of `hmz device --help`",
+   "text": "shared or exclusive devices"
+  },
+  {
+   "wants": "command and arguments after --",
+   "where": "text of `hmz device --help`",
+   "text": "command and arguments after --"
+  },
+  {
+   "wants": "check accuracy on one configured GPU",
+   "where": "text of `hmz device --help`",
+   "text": "check accuracy on one configured GPU"
+  },
+  {
+   "wants": "resolved leases",
+   "where": "text of `hmz device --help`",
+   "text": "resolved leases"
+  },
+  {
+   "wants": "command exit status",
+   "where": "text of `hmz device --help`",
+   "text": "command exit status"
+  }
+ ]
+}

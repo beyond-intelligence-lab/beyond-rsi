@@ -6,7 +6,7 @@ import json
 import re
 
 from hmz.runtime.graph import Event, Fields, verdict
-from hmz.runtime.graph_reply import check_completion, parse_reply
+from hmz.runtime.graph_reply import RESULT, check_completion, parse_reply
 from hmz.runtime.graph_research import measurement_fields, report_fields
 
 
@@ -18,7 +18,7 @@ def _changes(data: Fields, job: Fields, state: Event, latest: str) -> Fields:
     if data.get("visit") != job["visit"] or data["status"] != job["status"]:
         raise ValueError("Original job and result disagree.")
     if job["role"] == "work":
-        if "report" in job or "HMZ_RESULT:" not in answer:
+        if "report" in job or f"{RESULT}:" not in answer:
             return {}
         report = report_fields(answer, job, state["edges"])
         if report and "artifacts" in json.loads(report["report"]):

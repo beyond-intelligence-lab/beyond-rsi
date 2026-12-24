@@ -111,7 +111,7 @@ def _families() -> Iterator[type[Family]]:
             if (
                 issubclass(one, Family)
                 and one.__module__ == held.__name__
-                and "METHODS" in vars(one)
+                and "METHODS" in one.__dict__
             ):
                 yield one
 

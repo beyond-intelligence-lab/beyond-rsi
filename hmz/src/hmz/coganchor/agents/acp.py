@@ -64,6 +64,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from hmz.coganchor.beneath import Resolved
 from hmz.coganchor.launch import Launch, popen
 from hmz.coganchor.sandbox_check import diagnostic
+from hmz.model.graph import GRAPH_STREAM
 
 from .base import AgentBase, SessionBase, _programs
 from .config import AgentConfig, Unfenced
@@ -88,7 +89,6 @@ if TYPE_CHECKING:
 #: Every ACP server this was checked against -- kimi, opencode, qwen, grok -- answers 1 to a
 #: client asking for 99, which is that negotiation working rather than a reason to send more.
 _VERSION = 1
-GRAPH_STREAM = "Graph console A. Stream reply text. "
 
 #: What a client offers an agent when nothing has asked it to offer anything, which is the
 #: whole of what the protocol lets one offer and none of it. A client that says it reads files
@@ -864,7 +864,8 @@ class AcpSession(SessionBase):
                         reason,
                         auth_error=isinstance(failed, dict)
                         and link.starts.has_token
-                        and failed.get("code") == _AUTH_REQUIRED
+                        and cast("dict[str, object]", failed).get("code")
+                        == _AUTH_REQUIRED
                         and "authentication required" in reason.lower(),
                     )
                     reason = link.starts.problem or reason
@@ -1384,7 +1385,7 @@ class AcpSession(SessionBase):
                     "\n".join(said),
                     str(answered),
                 )
-            from hmz.coganchor.agents.usage import ADAPTERS
+            from hmz.sessions.usage import ADAPTERS
 
             response = cast("dict[str,Any]", answered)
             adapter = ADAPTERS.get(self._provider_name)

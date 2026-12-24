@@ -76,6 +76,8 @@ jobs:
               - hmz/src/hmz/*
               # Under every layer beside the modules above: types and pure functions.
               - hmz/src/hmz/model/**
+              # Chat transport, session counters and pricing are shared across processes.
+              - hmz/src/hmz/sessions/**
               # What the command line and the terminal interface say, and their tests read:
               # their own texts, and the page's catalogs.
               - hmz/src/hmz/words/**
@@ -143,6 +145,10 @@ jobs:
               - web/static/**
               # hmz.rpc serves rpc.discover and checks every call against it.
               - prot/daemon/openrpc.json
+              # test_daemon_graph validates event history, evidence and session accounting.
+              - prot/daemon/schemas/graph-*.schema.json
+              - prot/daemon/schemas/research-result.schema.json
+              - prot/coganchor/schemas/{session-usage,codex-rates}.schema.json
               - hmz/tests/integration/*_daemon*.py
               - hmz/tests/integration/doubles_core.py
               - hmz/tests/integration/doubles_ssh.py

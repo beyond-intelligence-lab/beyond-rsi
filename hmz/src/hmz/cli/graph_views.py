@@ -7,6 +7,8 @@ import textwrap
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from hmz.model.graph import origin
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
@@ -317,8 +319,6 @@ def lease_lines(state: Row) -> list[str]:
 
 def code_links(state: Row) -> dict[str, list[str]]:
     """Index explicit code ancestry in both directions, separately from proposal traversal."""
-    from hmz.runtime.graph import origin
-
     links: dict[str, list[str]] = {}
     for child, visit in state["visits"].items():
         job = visit.get("from_job")

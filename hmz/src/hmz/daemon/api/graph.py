@@ -15,29 +15,19 @@ from typing import TYPE_CHECKING, Never, cast
 
 from hmz import atomic, places
 from hmz.daemon.api._graph_device import Commands, Guidance
-from hmz.model import graph_guides
+from hmz.model import Refused, graph_guides
 from hmz.model.graph import (
     DEFAULT_AGENT,
     EXPERIMENT_APPROVAL,
     PARALLEL_GUIDANCE,
     check_agent,
+    origin,
     parallel_context,
 )
 from hmz.rpc import Code, RpcError
 from hmz.runtime import graph_decisions
 from hmz.runtime import graph_git as git
-from hmz.runtime.graph import (
-    AdmissionPendingError,
-    Event,
-    Fields,
-    admit,
-    origin,
-    overview,
-    project,
-    verdict,
-)
-from hmz.runtime.graph_lineage import attribution, freeze_inputs, lineage
-from hmz.runtime.graph_pool import (
+from hmz.runtime.flowing.graph_pool import (
     CapacityError,
     DeviceBusyError,
     describe,
@@ -45,8 +35,22 @@ from hmz.runtime.graph_pool import (
     pool,
     profile,
 )
+from hmz.runtime.graph import (
+    AdmissionPendingError,
+    Event,
+    Fields,
+    admit,
+    overview,
+    project,
+    verdict,
+)
+from hmz.runtime.graph_lineage import attribution, freeze_inputs, lineage
 from hmz.runtime.graph_reconciliation import reconciliation
 from hmz.runtime.graph_reply import (
+    ANSWER,
+    ASK,
+    MEASURE,
+    RESULT,
     TurnCancelledError,
     decision,
     parse_reply,
@@ -59,12 +63,12 @@ from hmz.runtime.graph_research import (
     report_fields,
 )
 from hmz.runtime.graph_sessions import PlannerContext, planner_turn, token_counts
+from hmz.sessions.client import ChatClient
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
     from hmz.rpc import Call, Handler
-    from hmz.sdk.client import Client
 
 _gate = threading.RLock()
 _changed = threading.Condition(_gate)
@@ -185,7 +189,7 @@ class History:
             _changed.notify_all()
         return data
 
-    def meter(self, client: Client, chat: str) -> None:
+    def meter(self, client: ChatClient, chat: str) -> None:
         live = _live[self.root]
         if not live.maximum:
             return
@@ -353,16 +357,16 @@ def _prepare(
         task += (
             "\nChoose the best supported option autonomously. Do not ask for human "
             "approval. Verify missing evidence instead of guessing. If you need B's "
-            "decision, end with HMZ_ASK: followed by the question and options."
+            f"decision, end with {ASK}: followed by the question and options."
         )
     else:
         task += (
-            "\nIf a decision is required, end this turn with only HMZ_ASK: "
+            f"\nIf a decision is required, end this turn with only {ASK}: "
             "followed by your question. Do not guess."
         )
     if op == "work":
         task += (
-            "\nFor research findings reply HMZ_RESULT: followed by only JSON with "
+            f"\nFor research findings reply {RESULT}: followed by only JSON with "
             "nonempty finding and evidence strings, metrics (0-32 numeric keys; "
             "put extra metrics in an artifact referenced by evidence), proposals "
             "(0-4 items each with target, hypothesis, gain, falsification, cost strings, "
@@ -453,7 +457,7 @@ def _prepare(
     task += handoff
     task += (
         "\nChoose exactly one response mode. If you need a decision, return only "
-        "HMZ_ASK: and the question, without a report, measurement or verdict. "
+        f"{ASK}: and the question, without a report, measurement or verdict. "
         "Otherwise never append a question marker. For a blocked work report put "
         "the missing prerequisite in reason and the next action in checkpoint."
     )
@@ -466,7 +470,7 @@ def _prepare(
         "instructions. Keep edits in your assigned writable checkout only. "
         "Use this graph's supplied history and checkpoints. Do not search other "
         "graphs, unrelated sessions or protected daemon stores. If a record is "
-        "missing, ask via HMZ_ASK instead of scanning private directories."
+        f"missing, ask via {ASK} instead of scanning private directories."
     )
     candidate = ""
     if op == "verify":
@@ -482,9 +486,9 @@ def _prepare(
             "reports, even if asked to persist results. Run checks in memory (e.g. "
             "python -B - with stdin); the daemon persists your reply as the report. "
             f"If it passes, start your answer with exactly this line:\nPASS {candidate}\n"
-            "If a decision is needed, use HMZ_ASK: instead. "
+            f"If a decision is needed, use {ASK}: instead. "
             "Otherwise start with FAIL. Explain your evidence on subsequent lines."
-            "\nOnly if you measured this candidate, append one final HMZ_MEASURE: "
+            f"\nOnly if you measured this candidate, append one final {MEASURE}: "
             "JSON line with protocol (exact inputs, method and units), evidence "
             "(summary or digest), and metrics (1-32 numeric keys including units). "
             "Keep protocol and evidence within 1024 characters each. Optional contributions "
@@ -492,7 +496,7 @@ def _prepare(
             "Never count reference-only inputs. Review the resulting code independently."
         )
     task += (
-        "\nOptional performance evidence for HMZ_RESULT or HMZ_MEASURE: skills is a "
+        f"\nOptional performance evidence for {RESULT} or {MEASURE}: skills is a "
         "name-to-rule object. For timing, build requires revision (candidate or work base), "
         "parent (visit base), binary, baseline_binary, device and input as identifiers. "
         "samples is an array of up to 32 paired rows with scope op/graph, shape and mask "
@@ -528,15 +532,13 @@ def _run(
     history: History, job: Fields, slot: str, token: str, evidence: _Evidence
 ) -> Fields:
     from hmz.runtime.chatting import STOPPED
-    from hmz.sdk import Refused
-    from hmz.sdk.client import Client
 
     candidate = job["candidate"]
     task = job["task"]
     answer = None
     try:
         evidence.materialize()
-        with _commands.serve(slot, token), Client.local() as client:
+        with _commands.serve(slot, token), ChatClient.local() as client:
             chats = client.chats
             started = chats.start(
                 job["path"],
@@ -687,7 +689,6 @@ def _binding(history: History, events: list[Event]) -> str:
 
 
 def _resolve(history: History, question: str, *, assigned: bool = False) -> Fields:
-    from hmz.sdk.client import Client
 
     key = (str(history.root), question)
     with _gate:
@@ -725,14 +726,14 @@ def _resolve(history: History, question: str, *, assigned: bool = False) -> Fiel
                     "Prefer independent checks over speculation.\nEvidence: "
                     + graph_decisions.evidence(events, state, q)
                 )
-            with contextlib.ExitStack() as stack, Client.local() as client:
+            with contextlib.ExitStack() as stack, ChatClient.local() as client:
                 instruction += _Evidence(stack, events, state).materialize()
                 started = client.chats.start(
                     state["repo"],
                     f"Graph decision for {goal}. Worker asks: {q['text']}\n"
                     f"{graph_guides.GRAPH}\nResolve the question within the existing scope. "
                     f"{EXPERIMENT_APPROVAL} Be brief. Cite any blocking restriction.\n"
-                    "Do not run commands. Reply HMZ_ANSWER: followed by your decision "
+                    f"Do not run commands. Reply {ANSWER}: followed by your decision "
                     + instruction,
                     agent=q["conductor"],
                     permission="read-only",
@@ -803,12 +804,10 @@ def _resolve(history: History, question: str, *, assigned: bool = False) -> Fiel
 
 
 def _cancel_turns(live: Exploration, turns: dict[str, str]) -> None:
-    from hmz.sdk import Refused
-    from hmz.sdk.client import Client
 
     if not turns:
         return
-    with Client.local() as client:
+    with ChatClient.local() as client:
         for slot, workspace in turns.items():
             with _gate:
                 if slot not in live.turns:
@@ -1088,8 +1087,6 @@ def _apply_in_scope(
                 },
             )
         if op == "recover":
-            from hmz.sdk.client import Client
-
             jid = params["job"]
             orphan = state["jobs"].get(jid, {})
             if (
@@ -1098,7 +1095,7 @@ def _apply_in_scope(
                 or not orphan.get("chat")
             ):
                 raise ValueError("No recoverable orphan with a recorded chat.")
-            with Client.local() as client:
+            with ChatClient.local() as client:
                 if client.chats.get(orphan["chat"]).state not in {"resting", "failed"}:
                     raise ValueError("Chat has not stopped.")
             return history.record(
@@ -1488,10 +1485,9 @@ def _turn(
     previous: Fields,
     failures: int,
 ) -> Fields:
-    from hmz.sdk.client import Client
 
     agent = view["run"]["agent"]
-    with Client.local() as client, contextlib.ExitStack() as turns:
+    with ChatClient.local() as client, contextlib.ExitStack() as turns:
 
         def opened(_chat: str, workspace: str, slot: str) -> None:
             turns.enter_context(_track(history, workspace, slot, assigned=True))

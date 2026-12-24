@@ -1,0 +1,659 @@
+{
+ "entries": [
+  {
+   "wants": "manage research visits and verified results",
+   "where": "text of `hmz graph --help`",
+   "text": "manage research visits and verified results"
+  },
+  {
+   "wants": "talk to A and guide research",
+   "where": "text of `hmz graph --help`",
+   "text": "talk to A and guide research"
+  },
+  {
+   "wants": "Console replies, one text object per JSON line.",
+   "where": "text of `hmz graph --help`",
+   "text": "Console replies, one text object per JSON line."
+  },
+  {
+   "wants": "graph",
+   "where": "text of `hmz graph --help`",
+   "text": "graph"
+  },
+  {
+   "wants": "console agent",
+   "where": "text of `hmz graph --help`",
+   "text": "console agent"
+  },
+  {
+   "wants": "open the graph console",
+   "where": "text of `hmz graph --help`",
+   "text": "open the graph console"
+  },
+  {
+   "wants": "console output",
+   "where": "text of `hmz graph --help`",
+   "text": "console output"
+  },
+  {
+   "wants": "ask the graph observer",
+   "where": "text of `hmz graph --help`",
+   "text": "ask the graph observer"
+  },
+  {
+   "wants": "The reply and chat ID as JSON.",
+   "where": "text of `hmz graph --help`",
+   "text": "The reply and chat ID as JSON."
+  },
+  {
+   "wants": "message",
+   "where": "text of `hmz graph --help`",
+   "text": "message"
+  },
+  {
+   "wants": "continue a chat",
+   "where": "text of `hmz graph --help`",
+   "text": "continue a chat"
+  },
+  {
+   "wants": "observe changes until interrupted",
+   "where": "text of `hmz graph --help`",
+   "text": "observe changes until interrupted"
+  },
+  {
+   "wants": "summarize current progress",
+   "where": "text of `hmz graph --help`",
+   "text": "summarize current progress"
+  },
+  {
+   "wants": "chat ID",
+   "where": "text of `hmz graph --help`",
+   "text": "chat ID"
+  },
+  {
+   "wants": "agent reply",
+   "where": "text of `hmz graph --help`",
+   "text": "agent reply"
+  },
+  {
+   "wants": "action result",
+   "where": "text of `hmz graph --help`",
+   "text": "action result"
+  },
+  {
+   "wants": "instruct the graph conductor",
+   "where": "text of `hmz graph --help`",
+   "text": "instruct the graph conductor"
+  },
+  {
+   "wants": "authorize one graph action",
+   "where": "text of `hmz graph --help`",
+   "text": "authorize one graph action"
+  },
+  {
+   "wants": "maximum conductor turns",
+   "where": "text of `hmz graph --help`",
+   "text": "maximum conductor turns"
+  },
+  {
+   "wants": "conductor turns",
+   "where": "text of `hmz graph --help`",
+   "text": "conductor turns"
+  },
+  {
+   "wants": "verify a patch and release the visit worktree",
+   "where": "text of `hmz graph --help`",
+   "text": "verify a patch and release the visit worktree"
+  },
+  {
+   "wants": "The result as JSON.",
+   "where": "text of `hmz graph --help`",
+   "text": "The result as JSON."
+  },
+  {
+   "wants": "visit",
+   "where": "text of `hmz graph --help`",
+   "text": "visit"
+  },
+  {
+   "wants": "digest",
+   "where": "text of `hmz graph --help`",
+   "text": "digest"
+  },
+  {
+   "wants": "bytes",
+   "where": "text of `hmz graph --help`",
+   "text": "bytes"
+  },
+  {
+   "wants": "storage",
+   "where": "text of `hmz graph --help`",
+   "text": "storage"
+  },
+  {
+   "wants": "tree",
+   "where": "text of `hmz graph --help`",
+   "text": "tree"
+  },
+  {
+   "wants": "restore an archived visit worktree",
+   "where": "text of `hmz graph --help`",
+   "text": "restore an archived visit worktree"
+  },
+  {
+   "wants": "start a budgeted or continuous exploration in the daemon",
+   "where": "text of `hmz graph --help`",
+   "text": "start a budgeted or continuous exploration in the daemon"
+  },
+  {
+   "wants": "maximum decisions (default 100; waits are free)",
+   "where": "text of `hmz graph --help`",
+   "text": "maximum decisions (default 100; waits are free)"
+  },
+  {
+   "wants": "explore without a decision limit instead of --steps",
+   "where": "text of `hmz graph --help`",
+   "text": "explore without a decision limit instead of --steps"
+  },
+  {
+   "wants": "elapsed time limit in seconds, including pauses",
+   "where": "text of `hmz graph --help`",
+   "text": "elapsed time limit in seconds, including pauses"
+  },
+  {
+   "wants": "reported token limit across exploration sessions",
+   "where": "text of `hmz graph --help`",
+   "text": "reported token limit across exploration sessions"
+  },
+  {
+   "wants": "run",
+   "where": "text of `hmz graph --help`",
+   "text": "run"
+  },
+  {
+   "wants": "stop planning, cancel queued work and drain started jobs",
+   "where": "text of `hmz graph --help`",
+   "text": "stop planning, cancel queued work and drain started jobs"
+  },
+  {
+   "wants": "also cancel this exploration's active turns",
+   "where": "text of `hmz graph --help`",
+   "text": "also cancel this exploration's active turns"
+  },
+  {
+   "wants": "list reported metrics and verification measurements by job",
+   "where": "text of `hmz graph --help`",
+   "text": "list reported metrics and verification measurements by job"
+  },
+  {
+   "wants": "revision",
+   "where": "text of `hmz graph --help`",
+   "text": "revision"
+  },
+  {
+   "wants": "records",
+   "where": "text of `hmz graph --help`",
+   "text": "records"
+  },
+  {
+   "wants": "commands",
+   "where": "text of `hmz graph --help`",
+   "text": "commands"
+  },
+  {
+   "wants": "summarize graph outcomes and the latest exploration",
+   "where": "text of `hmz graph --help`",
+   "text": "summarize graph outcomes and the latest exploration"
+  },
+  {
+   "wants": "latest",
+   "where": "text of `hmz graph --help`",
+   "text": "latest"
+  },
+  {
+   "wants": "jobs",
+   "where": "text of `hmz graph --help`",
+   "text": "jobs"
+  },
+  {
+   "wants": "outcomes",
+   "where": "text of `hmz graph --help`",
+   "text": "outcomes"
+  },
+  {
+   "wants": "candidates",
+   "where": "text of `hmz graph --help`",
+   "text": "candidates"
+  },
+  {
+   "wants": "origins",
+   "where": "text of `hmz graph --help`",
+   "text": "origins"
+  },
+  {
+   "wants": "mechanisms",
+   "where": "text of `hmz graph --help`",
+   "text": "mechanisms"
+  },
+  {
+   "wants": "guide the active exploration",
+   "where": "text of `hmz graph --help`",
+   "text": "guide the active exploration"
+  },
+  {
+   "wants": "inspect exploration and pending work",
+   "where": "text of `hmz graph --help`",
+   "text": "inspect exploration and pending work"
+  },
+  {
+   "wants": "paused",
+   "where": "text of `hmz graph --help`",
+   "text": "paused"
+  },
+  {
+   "wants": "nodes",
+   "where": "text of `hmz graph --help`",
+   "text": "nodes"
+  },
+  {
+   "wants": "visits",
+   "where": "text of `hmz graph --help`",
+   "text": "visits"
+  },
+  {
+   "wants": "edges",
+   "where": "text of `hmz graph --help`",
+   "text": "edges"
+  },
+  {
+   "wants": "questions",
+   "where": "text of `hmz graph --help`",
+   "text": "questions"
+  },
+  {
+   "wants": "queue",
+   "where": "text of `hmz graph --help`",
+   "text": "queue"
+  },
+  {
+   "wants": "lineage",
+   "where": "text of `hmz graph --help`",
+   "text": "lineage"
+  },
+  {
+   "wants": "choose a path for future visits",
+   "where": "text of `hmz graph --help`",
+   "text": "choose a path for future visits"
+  },
+  {
+   "wants": "edge",
+   "where": "text of `hmz graph --help`",
+   "text": "edge"
+  },
+  {
+   "wants": "decision",
+   "where": "text of `hmz graph --help`",
+   "text": "decision"
+  },
+  {
+   "wants": "reason",
+   "where": "text of `hmz graph --help`",
+   "text": "reason"
+  },
+  {
+   "wants": "by",
+   "where": "text of `hmz graph --help`",
+   "text": "by"
+  },
+  {
+   "wants": "set the decision route",
+   "where": "text of `hmz graph --help`",
+   "text": "set the decision route"
+  },
+  {
+   "wants": "decision route",
+   "where": "text of `hmz graph --help`",
+   "text": "decision route"
+  },
+  {
+   "wants": "decision agent",
+   "where": "text of `hmz graph --help`",
+   "text": "decision agent"
+  },
+  {
+   "wants": "policy",
+   "where": "text of `hmz graph --help`",
+   "text": "policy"
+  },
+  {
+   "wants": "conductor",
+   "where": "text of `hmz graph --help`",
+   "text": "conductor"
+  },
+  {
+   "wants": "answer a pending user decision",
+   "where": "text of `hmz graph --help`",
+   "text": "answer a pending user decision"
+  },
+  {
+   "wants": "question",
+   "where": "text of `hmz graph --help`",
+   "text": "question"
+  },
+  {
+   "wants": "reply",
+   "where": "text of `hmz graph --help`",
+   "text": "reply"
+  },
+  {
+   "wants": "list unresolved decisions",
+   "where": "text of `hmz graph --help`",
+   "text": "list unresolved decisions"
+  },
+  {
+   "wants": "retry a conductor decision",
+   "where": "text of `hmz graph --help`",
+   "text": "retry a conductor decision"
+  },
+  {
+   "wants": "route",
+   "where": "text of `hmz graph --help`",
+   "text": "route"
+  },
+  {
+   "wants": "close a stopped orphan job",
+   "where": "text of `hmz graph --help`",
+   "text": "close a stopped orphan job"
+  },
+  {
+   "wants": "job",
+   "where": "text of `hmz graph --help`",
+   "text": "job"
+  },
+  {
+   "wants": "error",
+   "where": "text of `hmz graph --help`",
+   "text": "error"
+  },
+  {
+   "wants": "pin job tools and reserve local resources",
+   "where": "text of `hmz graph --help`",
+   "text": "pin job tools and reserve local resources"
+  },
+  {
+   "wants": "CUDA root",
+   "where": "text of `hmz graph --help`",
+   "text": "CUDA root"
+  },
+  {
+   "wants": "comma-separated GPU indices or UUIDs",
+   "where": "text of `hmz graph --help`",
+   "text": "comma-separated GPU indices or UUIDs"
+  },
+  {
+   "wants": "minimum free GPU MiB",
+   "where": "text of `hmz graph --help`",
+   "text": "minimum free GPU MiB"
+  },
+  {
+   "wants": "CPU count",
+   "where": "text of `hmz graph --help`",
+   "text": "CPU count"
+  },
+  {
+   "wants": "RAM MiB",
+   "where": "text of `hmz graph --help`",
+   "text": "RAM MiB"
+  },
+  {
+   "wants": "Python environment root",
+   "where": "text of `hmz graph --help`",
+   "text": "Python environment root"
+  },
+  {
+   "wants": "profile",
+   "where": "text of `hmz graph --help`",
+   "text": "profile"
+  },
+  {
+   "wants": "create a graph branch in a local repository",
+   "where": "text of `hmz graph --help`",
+   "text": "create a graph branch in a local repository"
+  },
+  {
+   "wants": "repo",
+   "where": "text of `hmz graph --help`",
+   "text": "repo"
+  },
+  {
+   "wants": "branch",
+   "where": "text of `hmz graph --help`",
+   "text": "branch"
+  },
+  {
+   "wants": "base",
+   "where": "text of `hmz graph --help`",
+   "text": "base"
+  },
+  {
+   "wants": "read the compact graph state",
+   "where": "text of `hmz graph --help`",
+   "text": "read the compact graph state"
+  },
+  {
+   "wants": "feedback",
+   "where": "text of `hmz graph --help`",
+   "text": "feedback"
+  },
+  {
+   "wants": "read the graph event log",
+   "where": "text of `hmz graph --help`",
+   "text": "read the graph event log"
+  },
+  {
+   "wants": "events",
+   "where": "text of `hmz graph --help`",
+   "text": "events"
+  },
+  {
+   "wants": "start a visit in a detached worktree",
+   "where": "text of `hmz graph --help`",
+   "text": "start a visit in a detached worktree"
+  },
+  {
+   "wants": "goal",
+   "where": "text of `hmz graph --help`",
+   "text": "goal"
+  },
+  {
+   "wants": "selected edge",
+   "where": "text of `hmz graph --help`",
+   "text": "selected edge"
+  },
+  {
+   "wants": "required published visits",
+   "where": "text of `hmz graph --help`",
+   "text": "required published visits"
+  },
+  {
+   "wants": "inherit a verification candidate with --via",
+   "where": "text of `hmz graph --help`",
+   "text": "inherit a verification candidate with --via"
+  },
+  {
+   "wants": "additional reviewed sources e.g. adapt:J2,reference:J3",
+   "where": "text of `hmz graph --help`",
+   "text": "additional reviewed sources e.g. adapt:J2,reference:J3"
+  },
+  {
+   "wants": "path",
+   "where": "text of `hmz graph --help`",
+   "text": "path"
+  },
+  {
+   "wants": "via",
+   "where": "text of `hmz graph --help`",
+   "text": "via"
+  },
+  {
+   "wants": "after",
+   "where": "text of `hmz graph --help`",
+   "text": "after"
+  },
+  {
+   "wants": "from_job",
+   "where": "text of `hmz graph --help`",
+   "text": "from_job"
+  },
+  {
+   "wants": "shared",
+   "where": "text of `hmz graph --help`",
+   "text": "shared"
+  },
+  {
+   "wants": "inputs",
+   "where": "text of `hmz graph --help`",
+   "text": "inputs"
+  },
+  {
+   "wants": "record a path from a visit or another edge",
+   "where": "text of `hmz graph --help`",
+   "text": "record a path from a visit or another edge"
+  },
+  {
+   "wants": "idea source: user, operator, B, worker or joint",
+   "where": "text of `hmz graph --help`",
+   "text": "idea source: user, operator, B, worker or joint"
+  },
+  {
+   "wants": "comma-separated earlier event numbers",
+   "where": "text of `hmz graph --help`",
+   "text": "comma-separated earlier event numbers"
+  },
+  {
+   "wants": "comma-separated measured parent jobs",
+   "where": "text of `hmz graph --help`",
+   "text": "comma-separated measured parent jobs"
+  },
+  {
+   "wants": "new, combination, tuning or measurement",
+   "where": "text of `hmz graph --help`",
+   "text": "new, combination, tuning or measurement"
+  },
+  {
+   "wants": "evidence that would refute the hypothesis",
+   "where": "text of `hmz graph --help`",
+   "text": "evidence that would refute the hypothesis"
+  },
+  {
+   "wants": "origin",
+   "where": "text of `hmz graph --help`",
+   "text": "origin"
+  },
+  {
+   "wants": "source_events",
+   "where": "text of `hmz graph --help`",
+   "text": "source_events"
+  },
+  {
+   "wants": "parent_jobs",
+   "where": "text of `hmz graph --help`",
+   "text": "parent_jobs"
+  },
+  {
+   "wants": "mechanism",
+   "where": "text of `hmz graph --help`",
+   "text": "mechanism"
+  },
+  {
+   "wants": "falsification",
+   "where": "text of `hmz graph --help`",
+   "text": "falsification"
+  },
+  {
+   "wants": "run a fresh worker chat in a visit",
+   "where": "text of `hmz graph --help`",
+   "text": "run a fresh worker chat in a visit"
+  },
+  {
+   "wants": "task",
+   "where": "text of `hmz graph --help`",
+   "text": "task"
+  },
+  {
+   "wants": "exclusive resource",
+   "where": "text of `hmz graph --help`",
+   "text": "exclusive resource"
+  },
+  {
+   "wants": "auto, none, on-demand, shared:gpu:any or named leases separated by commas",
+   "where": "text of `hmz graph --help`",
+   "text": "auto, none, on-demand, shared:gpu:any or named leases separated by commas"
+  },
+  {
+   "wants": "candidate",
+   "where": "text of `hmz graph --help`",
+   "text": "candidate"
+  },
+  {
+   "wants": "outcome",
+   "where": "text of `hmz graph --help`",
+   "text": "outcome"
+  },
+  {
+   "wants": "checkpoint",
+   "where": "text of `hmz graph --help`",
+   "text": "checkpoint"
+  },
+  {
+   "wants": "attachments",
+   "where": "text of `hmz graph --help`",
+   "text": "attachments"
+  },
+  {
+   "wants": "guidance_revision",
+   "where": "text of `hmz graph --help`",
+   "text": "guidance_revision"
+  },
+  {
+   "wants": "guidance_read",
+   "where": "text of `hmz graph --help`",
+   "text": "guidance_read"
+  },
+  {
+   "wants": "verify a snapshot in a fresh read-only chat",
+   "where": "text of `hmz graph --help`",
+   "text": "verify a snapshot in a fresh read-only chat"
+  },
+  {
+   "wants": "measurement",
+   "where": "text of `hmz graph --help`",
+   "text": "measurement"
+  },
+  {
+   "wants": "advance the graph branch to the verified commit",
+   "where": "text of `hmz graph --help`",
+   "text": "advance the graph branch to the verified commit"
+  },
+  {
+   "wants": "commit",
+   "where": "text of `hmz graph --help`",
+   "text": "commit"
+  },
+  {
+   "wants": "block new work without interrupting open turns",
+   "where": "text of `hmz graph --help`",
+   "text": "block new work without interrupting open turns"
+  },
+  {
+   "wants": "scope to this branch",
+   "where": "text of `hmz graph --help`",
+   "text": "scope to this branch"
+  },
+  {
+   "wants": "allow new work again",
+   "where": "text of `hmz graph --help`",
+   "text": "allow new work again"
+  }
+ ]
+}

@@ -683,7 +683,7 @@ class Hosts:
         try:
             env = ai.before(workspace, slot) if ai is not None else None
             if slot.startswith("chat:"):
-                from hmz.runtime.graph_pool import pool
+                from hmz.runtime.flowing.graph_pool import pool
 
                 env = pool.overrides(slot)
             hosted = self._starts(workspace, slot, env)

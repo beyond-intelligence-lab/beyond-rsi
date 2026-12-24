@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from hmz.rpc import PROTOCOL, Code, Dispatcher, Peer, RpcError, admit
 from hmz.rpc.pipe import SocketPipe
-from hmz.runtime.graph_pool import (
+from hmz.runtime.flowing.graph_pool import (
     CapacityError,
     DeviceBusyError,
     Pool,

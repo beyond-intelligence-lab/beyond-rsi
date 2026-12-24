@@ -24,7 +24,7 @@ from hmz.cli import beyond
 from hmz.cli.graph_console import Console, Keyboard, interact
 from hmz.cli.graph_terminal import Terminal
 from hmz.cli.tree import Call
-from hmz.coganchor.agents.usage import ADAPTERS, CopilotUsage
+from hmz.sessions.usage import ADAPTERS, CopilotUsage
 from tests.integration.doubles_core import AGENT, install
 
 pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("daemon")]
@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.timeout(90), pytest.mark.usefixtures("daemon")]
 def test_codex_credit_history_and_cached_pricing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, account: str
 ) -> None:
-    from hmz.coganchor.agents import codex_rates
+    from hmz.sessions import codex_rates
 
     page = b"""<h1>Standard credit rates</h1><table>
     <tr><th>Credits per 1M tokens</th><th>Input</th><th>Cached input</th><th>Output</th></tr>
@@ -2165,7 +2165,8 @@ def test_graph_reviewed_combination_and_evidence(
     ):
         schema = json.loads((schemas / f"{name}.schema.json").read_text())
         Draft202012Validator.check_schema(schema)
-        Draft202012Validator(schema).validate(body)
+        validator: Any = Draft202012Validator(schema)
+        validator.validate(body)
     validator = Draft202012Validator(
         json.loads((schemas / "graph-event.schema.json").read_text())
     )

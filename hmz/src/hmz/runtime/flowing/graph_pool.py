@@ -11,12 +11,10 @@ import sys
 import threading
 from contextvars import ContextVar
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import psutil
 
-if TYPE_CHECKING:
-    from hmz.runtime.graph import Fields
+type Fields = dict[str, str]
 
 
 def _inventory() -> list[tuple[str, str, str, str]]:

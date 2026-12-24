@@ -4,6 +4,7 @@ from typing import Any
 
 from hmz.model.agents import read_back
 
+GRAPH_STREAM = "Graph console A. Stream reply text. "
 DEFAULT_AGENT = "copilot-rsi/gpt-6.1-sol"
 
 _MIN_WORKERS = 3
@@ -24,6 +25,13 @@ def check_agent(agent: str, expected: str = "") -> None:
         raise ValueError("Expected a concrete graph agent: CLI/MODEL[:EFFORT].")
     if expected and spec != read_back(expected):
         raise ValueError(f"Graph is bound to {expected}; cannot use {agent}.")
+
+
+def origin(edges: dict[str, dict[str, str]], source: str) -> str:
+    """Trace edge-on-edge proposals to their originating visit."""
+    while source in edges:
+        source = edges[source]["source"]
+    return source
 
 
 def _available_path(state: dict[str, Any], eid: str) -> bool:

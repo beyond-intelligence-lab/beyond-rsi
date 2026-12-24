@@ -650,7 +650,7 @@ class FlowHarness:
         except ValueError as refused:
             raise HarnessUnrecoverable(f"{self._spec}: {refused}") from refused
         made.nous_rules = READING.get()
-        from hmz.runtime.graph_pool import runner_env
+        from hmz.runtime.flowing.graph_pool import runner_env
 
         made.runner_env = runner_env.get()
         return made
