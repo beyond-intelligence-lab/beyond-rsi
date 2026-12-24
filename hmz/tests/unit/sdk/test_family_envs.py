@@ -559,6 +559,40 @@ def test_a_terminal_is_come_back_to_left_running_and_closed(daemon: Daemon) -> N
     ]
 
 
+def test_reopening_during_the_last_ack_keeps_the_new_reader(daemon: Daemon) -> None:
+    daemon.answers["env.term.open"] = {"term": "t1", "shell": None, "replay": ""}
+    with daemon.attached() as host:
+        terminals = host.env().terminals
+        old = terminals.open()
+        daemon.says({"type": "term", "term": "t1", "data": _b64(b"old")})
+        assert old.read(5) == b"old"
+
+        pending = threading.Event()
+        resume = threading.Event()
+        call = daemon.client.call.side_effect
+
+        def delayed(method: str, *args: Any, **kwargs: Any) -> Any:
+            if method == "env.term.ack":
+                pending.set()
+                resume.wait(5)
+            return call(method, *args, **kwargs)
+
+        daemon.client.call.side_effect = delayed
+        leaving = threading.Thread(target=old.leave)
+        leaving.start()
+        try:
+            assert pending.wait(5)
+            current = terminals.open(term="t1")
+        finally:
+            resume.set()
+            leaving.join(5)
+        assert not leaving.is_alive()
+        assert daemon.of("env.term.ack") == [{"sub": "s1", "term": "t1", "bytes": 3}]
+        daemon.says({"type": "term", "term": "t1", "data": _b64(b"new")})
+        assert current.read(1) == b"new"
+        current.close()
+
+
 def test_everything_waiting_ends_once_the_host_lets_go(daemon: Daemon) -> None:
     daemon.answers["env.term.open"] = {"term": "t1", "shell": None, "replay": ""}
     host = daemon.attached()

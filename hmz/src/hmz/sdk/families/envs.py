@@ -683,10 +683,14 @@ class _Terms:
             self._left.pop(term, None)
             self._held.pop(term, None)
 
-    def leaves(self, term: str) -> None:
-        """Reads a terminal no more: what it says from here on is acknowledged and dropped."""
+    def leaves(
+        self, term: str, inbox: queue.SimpleQueue[Mapping[str, Any] | None]
+    ) -> None:
+        """Detach only this reader. A resumed terminal may already own a new inbox."""
         with self._lock:
-            self._held.pop(term, None)
+            if self._held.get(term) is not inbox:
+                return
+            del self._held[term]
             if not self._closed:
                 self._left[term] = 0
 
@@ -778,12 +782,12 @@ class Terminal:
     def leave(self) -> None:
         """Stops reading it and leaves it running, to be come back to by its id."""
         self._left = True
-        self._inbox.put(None)
-        # What was read and not acknowledged, so the host's count of it starts afresh; what
-        # it prints from here on is acknowledged for it, so that it is never held up.
+        # The waiting reader may reopen this terminal as soon as it sees EOF.
+        # Finish the final acknowledgement and detach its inbox before waking it.
         self._acks()
         if self.status is None:
-            self._terms.leaves(self.id)
+            self._terms.leaves(self.id, self._inbox)
+        self._inbox.put(None)
 
     def close(self) -> None:
         """Kills it."""
