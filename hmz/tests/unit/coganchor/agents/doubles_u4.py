@@ -49,6 +49,7 @@ class Outlet:
 
     def __init__(self) -> None:
         self._lines: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+        self._rest = ""
         self.closed = False
 
     def put(self, said: Line) -> None:
@@ -65,6 +66,9 @@ class Outlet:
     def __next__(self) -> str:
         if self.closed:
             raise StopIteration
+        if self._rest:
+            line, self._rest = self._rest, ""
+            return line
         try:
             line = self._lines.get(timeout=_PATIENCE)
         except queue.Empty:
@@ -74,9 +78,13 @@ class Outlet:
             raise StopIteration
         return line
 
-    def readline(self) -> str:
-        """The next line, or "" at the end."""
-        return next(self, "")
+    def readline(self, size: int = -1) -> str:
+        """The next line, respecting the ACP reader's bounded reads."""
+        line = next(self, "")
+        if 0 <= size < len(line):
+            self._rest = line[size:]
+            return line[:size]
+        return line
 
     def read(self) -> str:
         """Everything left."""

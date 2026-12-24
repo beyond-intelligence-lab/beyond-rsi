@@ -62,11 +62,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from hmz.coganchor.beneath import Resolved
-from hmz.coganchor.launch import popen
+from hmz.coganchor.launch import Launch, popen
 from hmz.coganchor.sandbox_check import diagnostic
 
 from .base import AgentBase, SessionBase, _programs
 from .config import AgentConfig, Unfenced
+from .copilot import CopilotStarts
 from .event import Event, Failed, Saying, Unrecoverable
 from .session import _ended
 from .watchdog import Watchdog
@@ -153,6 +154,8 @@ _PIECE = 1 << 16
 _UNOFFERED = -32601
 _UNKNOWN = -32602
 _FAILED = -32603
+_AUTH_REQUIRED = -32000
+_OPEN_ATTEMPTS = 3
 
 #: The reasons a turn can end. The first two are a turn that answered; the rest are one that
 #: did not, and a flow told otherwise would be running on an answer nobody gave.
@@ -169,6 +172,10 @@ class _Stopped(Exception):  # noqa: N818 -- not an error of ours: the agent went
 
 class _UntakenError(ValueError):
     """What the agent said at the handshake it does not take, and no other try would change."""
+
+
+class _CopilotStartupError(Unrecoverable):
+    """Only retryable here, before session/prompt. Never replay a model turn."""
 
 
 def _counted(said: object) -> int | None:
@@ -199,7 +206,7 @@ class AcpConnection:
     """
 
     argv: list[str]
-    environ: dict[str, str] | None = None
+    environ: dict[str, str] | None = field(default=None, repr=False)
     cwd: str | None = None
     proc: subprocess.Popen[str] | None = None
     #: What each request is waiting for, by the id it was sent under, and the lock that keeps
@@ -211,6 +218,39 @@ class AcpConnection:
     at: int = 0
     _reader: threading.Thread | None = field(default=None, init=False, repr=False)
     _problem: str = field(default="", init=False)
+    starts: CopilotStarts | None = field(default=None, init=False)
+    hello: dict[str, Any] | None = field(default=None, init=False, repr=False)
+    previous: str = field(default="", init=False)
+    eligible: bool = field(default=False, init=False)
+
+    def retire(self, ident: str) -> bool:
+        """Only park a CLI that actually acknowledged closing the old session."""
+        if not self.proc or self.proc.poll() is not None:
+            return False
+        timer = threading.Timer(8, _ended, args=(self.proc,))
+        timer.daemon = True
+        timer.start()
+        try:
+            at = self.send("session/close", {"sessionId": ident})
+            while message := self.read():
+                if "method" in message:
+                    if "id" in message:
+                        return False
+                    continue
+                if (
+                    message.get("id") == at
+                    and "result" in message
+                    and "error" not in message
+                ):
+                    self.previous = ident
+                    return True
+                return False
+        except (OSError, ValueError, _Stopped):
+            return False
+        finally:
+            timer.cancel()
+            timer.join()
+        return False
 
     def start(self) -> None:
         """Spawns the agent, if it is not already up."""
@@ -236,8 +276,13 @@ class AcpConnection:
         if proc.stderr is None:
             return
         tail = ""
-        with contextlib.suppress(OSError, ValueError), proc.stderr as stream:
-            while chunk := stream.read(4096):
+        with (
+            contextlib.suppress(OSError, ValueError),
+            contextlib.closing(proc.stderr) as stream,
+        ):
+            while chunk := stream.readline(4096):
+                if self.starts:
+                    self.starts.observe(chunk)
                 if not self._problem:
                     tail = tail[-4096:] + chunk
                     self._problem = diagnostic(tail)
@@ -247,6 +292,8 @@ class AcpConnection:
         proc = self.proc
         self.stop()
         code = proc.returncode if proc else None
+        if self.starts and self.starts.problem:
+            return _CopilotStartupError(code or 1, self.argv, "", self.starts.problem)
         detail = f"{self._problem} Run beyond doctor." if self._problem else reason
         return Failed(code or 1, self.argv, "", detail)
 
@@ -508,6 +555,19 @@ class AcpSession(SessionBase):
         self._telling: tuple[str, ...] = ()
 
     def _connection(self) -> AcpConnection:
+        """Retry only a rejected Copilot handshake, through the shared admission gate."""
+        for attempt in range(1, _OPEN_ATTEMPTS):
+            try:
+                return self._connect()
+            except _CopilotStartupError as error:
+                if self._cutting() or self._agent.stopped:
+                    raise
+                self._narrates(
+                    f"{error.stderr} Retrying Copilot startup ({attempt + 1}/{_OPEN_ATTEMPTS})."
+                )
+        return self._connect()
+
+    def _connect(self) -> AcpConnection:
         """The agent, started and initialized and holding a session, made on first use.
 
         Returns:
@@ -548,7 +608,8 @@ class AcpSession(SessionBase):
         # What the shelf held, read before the process is started, as the account is.
         pathed = self._agent.shelf.names()
         environment = self._environ()
-        if Path(agent.command[0]).name == "copilot":
+        copilot = Path(agent.command[0]).name == "copilot"
+        if copilot:
             environment = dict(os.environ if environment is None else environment)
             if token := environment.pop("GITHUB_COPILOT_TOKEN", None):
                 environment.setdefault("COPILOT_GITHUB_TOKEN", token)
@@ -559,27 +620,59 @@ class AcpSession(SessionBase):
         )
         self._as, self._pathed = self._agent.node().name, pathed
         self._telling = self._agent.toolbox.names()
+        if copilot and environment is not None:
+            scratch = agent._scratch if argv.fence and anchor is None else None  # noqa: SLF001
+            link.starts = CopilotStarts(environment, self._as, scratch)
+            if (
+                self._id is None
+                and self._forked_from is None
+                and not self._telling
+                and not self._servers()
+                and not offered
+                and not pathed
+                and anchor is None
+                and not argv.callbacks
+                and not argv.cred
+            ):
+                link = agent._take(link)  # noqa: SLF001
+        opening = (
+            link.starts.opening(self._sits, self._narrates)
+            if link.starts and not link.hello
+            else contextlib.nullcontext()
+        )
         try:
-            link.start()
-            self._agreed(
-                self._settle(
-                    link,
-                    link.send(
-                        "initialize",
-                        {
+            with opening:
+                try:
+                    if not link.hello:
+                        link.start()
+                        request = {
                             "protocolVersion": _VERSION,
                             "clientCapabilities": self._offering(),
                             "clientInfo": {"name": "humanize", "version": "1"},
-                        },
-                    ),
-                )
-            )
-            asked, params = self._opening()
-            opened = self._settle(link, link.send(asked, params))
-        except _Stopped as gone:
-            raise link.startup_failure(str(gone)) from gone
+                        }
+                        link.hello = self._settle(
+                            link, link.send("initialize", request)
+                        )
+                    self._agreed(link.hello)
+                    asked, params = self._opening()
+                    opened = self._settle(link, link.send(asked, params))
+                    if link.previous and opened.get("sessionId") in (
+                        None,
+                        "",
+                        link.previous,
+                    ):
+                        raise _UntakenError("Copilot did not open a fresh session")
+                    if link.starts and self._copilot and not link.previous:
+                        link.starts.publish(link.environ or {})
+                except _Stopped as gone:
+                    raise link.startup_failure(str(gone)) from gone
+        except InterruptedError as stopped:
+            link.stop()
+            raise Unrecoverable(1, argv, "", str(stopped)) from stopped
         except ValueError as refused:
             link.stop()
+            if link.starts and link.starts.problem:
+                raise _CopilotStartupError(1, argv, "", link.starts.problem) from None
             failed = Unrecoverable if isinstance(refused, _UntakenError) else Failed
             raise failed(1, argv, "", str(refused)) from refused
         self._adopt(str(opened.get("sessionId") or ""))
@@ -635,6 +728,7 @@ class AcpSession(SessionBase):
         able = cast("dict[str, Any]", hello.get("agentCapabilities") or {})
         held = cast("dict[str, Any]", able.get("sessionCapabilities") or {})
         self._resumes = "resume" in held
+        self._can_close = "close" in held
         self._loads = bool(able.get("loadSession"))
         mcp = able.get("mcpCapabilities")
         self._stdio = not (
@@ -764,7 +858,17 @@ class AcpSession(SessionBase):
             if message.get("id") != at:
                 continue  # an answer to something else, which nothing here is waiting on
             if (failed := message.get("error")) is not None:
-                link.answers[at] = ValueError(json.dumps(failed))
+                reason = json.dumps(failed)
+                if link.starts:
+                    link.starts.observe(
+                        reason,
+                        auth_error=isinstance(failed, dict)
+                        and link.starts.has_token
+                        and failed.get("code") == _AUTH_REQUIRED
+                        and "authentication required" in reason.lower(),
+                    )
+                    reason = link.starts.problem or reason
+                link.answers[at] = ValueError(reason)
             else:
                 link.answers[at] = message.get("result") or {}
             return
@@ -784,6 +888,10 @@ class AcpSession(SessionBase):
         """
         method = str(message.get("method") or "")
         params = cast("dict[str, Any]", message.get("params") or {})
+        if link.previous and (not self._id or params.get("sessionId") != self._id):
+            if "id" in message:
+                link.refuse(message["id"], "No matching active session")
+            return
         if method == "session/update":
             yield from self._told(
                 cast("dict[str, Any]", params.get("update") or {}), fragments=fragments
@@ -1265,6 +1373,11 @@ class AcpSession(SessionBase):
                     str(gone),
                 ) from gone
             if isinstance(answered, Exception):
+                if link.starts and link.starts.problem:
+                    self._shut()
+                    raise Unrecoverable(
+                        1, link.argv, "\n".join(said), link.starts.problem
+                    )
                 raise Failed(
                     1,
                     list(cast("AcpAgent", self._agent).command),
@@ -1335,6 +1448,21 @@ class AcpSession(SessionBase):
             held.stop()
         link, self._link = self._link, None
         if link is not None:
+            if (
+                link.starts
+                and not link.starts.problem
+                and link.eligible
+                and self._copilot
+                and self._can_close
+                and self._id
+                and self._ended
+                and not self._working
+                and not self._cutting()
+                and not self._agent.stopped
+                and link.retire(self._id)
+            ):
+                cast("AcpAgent", self._agent)._park(link)  # noqa: SLF001
+                return
             link.stop()
 
 
@@ -1445,6 +1573,62 @@ class AcpAgentConfig(AgentConfig):
 
 class AcpAgent(AgentBase):
     """A CLI of your own that speaks the Agent Client Protocol."""
+
+    def __init__(self, config: AgentConfig, *, name: str | None = None) -> None:
+        super().__init__(config, name=name)
+        self._idle: AcpConnection | None = None
+        self._expiry: threading.Timer | None = None
+
+    def _take(self, new: AcpConnection) -> AcpConnection:
+        """One exclusively borrowed process per conversation, never a shared stream."""
+        new.eligible = True
+        with self._holding:
+            idle = self._idle
+            if not idle:
+                return new
+            self._idle = None
+            if self._expiry:
+                self._expiry.cancel()
+                self._expiry = None
+        if (
+            idle.proc
+            and idle.proc.poll() is None
+            and idle.starts
+            and not idle.starts.problem
+            and new.starts
+            and idle.starts.path == new.starts.path
+            and idle.starts.account == new.starts.account
+            and idle.cwd == new.cwd
+            and idle.environ == new.environ
+            and Launch.of(idle.argv).spec() == Launch.of(new.argv).spec()
+        ):
+            return idle
+        idle.stop()
+        return new
+
+    def _park(self, link: AcpConnection) -> None:
+        with self._holding:
+            if not self.stopped and not self._idle:
+                self._idle = link
+                self._expiry = threading.Timer(60, self._expire, args=(link,))
+                self._expiry.daemon = True
+                self._expiry.start()
+                return
+        link.stop()
+
+    def _expire(self, link: AcpConnection | None = None) -> None:
+        with self._holding:
+            if not self._idle or (link and link is not self._idle):
+                return
+            idle, self._idle = self._idle, None
+            if self._expiry:
+                self._expiry.cancel()
+                self._expiry = None
+        idle.stop()
+
+    def stop(self) -> None:
+        super().stop()
+        self._expire()
 
     @property
     def backend(self) -> str:
