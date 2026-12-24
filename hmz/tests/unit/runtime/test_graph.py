@@ -819,3 +819,93 @@ def test_no_implicit_acceptance(reply: str) -> None:
     assert verdict("new", reply) == "rejected"
     assert verdict("new", "PASS new\nproof") == "verified"
     assert verdict("new", "Checking evidence.\nPASS new\nproof") == "verified"
+
+
+def test_paired_evidence_binds_build_and_rejects_unsupported_claims() -> None:
+    job = {"candidate": "child", "base": "parent"}
+    build = {
+        "revision": "child",
+        "parent": "parent",
+        "device": "phone",
+        "input": "tokens",
+        "binary": "b",
+        "baseline_binary": "a",
+    }
+    row = {
+        "scope": "op",
+        "shape": "T64",
+        "mask": "full",
+        "mode": "replay",
+        "repeats": 5,
+        "baseline_ms": 12,
+        "candidate_ms": 10,
+    }
+    assessment = {"precision": "pass", "speed": "gain", "promotion": "recommend"}
+    data = {
+        "protocol": "paired",
+        "evidence": "results",
+        "metrics": {"ms": 10},
+        "build": build,
+        "samples": [row],
+        "assessment": assessment,
+    }
+    visit = {"inputs": json.dumps([{"job": "J1", "mode": "reference"}])}
+
+    def measured(**changes: object) -> Event:
+        result = measurement_fields(
+            "HMZ_MEASURE: " + json.dumps({**data, **changes}), job, visit
+        )
+        return json.loads(result["measurement"])
+
+    assert measured()["assessment"] == assessment
+    job["devices"] = "on-demand"
+    job["commands"] = json.dumps([{"devices": "shared:remote:phone", "exit_code": 0}])
+    with pytest.raises(ValueError, match="exclusive lease"):
+        measured()
+    job["commands"] = json.dumps(
+        [{"devices": "exclusive:remote:phone", "exit_code": 0}]
+    )
+    assert measured()["assessment"] == assessment
+    for changes in (
+        {"samples": [{**row, "mode": "trace"}]},
+        {"build": {**build, "parent": "different"}},
+        {"build": {**build, "revision": "other"}},
+        {"assessment": {**assessment, "precision": "unknown"}},
+        {"assessment": {**assessment, "speed": "neutral"}},
+        {"samples": [row, {**row, "shape": "T128", "candidate_ms": 14}]},
+        {"samples": [{**row, "repeats": 0}]},
+        {"samples": [{**row, "candidate_ms": float("inf")}]},
+        {"contributions": {"J1": "claim from reference"}},
+        {"contributions": {"J0": "invalid"}},
+        {"skills": None},
+    ):
+        with pytest.raises(ValueError, match=r"validation|differs|declared"):
+            measured(**changes)
+    assert (
+        measured(assessment={**assessment, "speed": "neutral", "promotion": "hold"})[
+            "assessment"
+        ]["promotion"]
+        == "hold"
+    )
+
+
+def test_report_artifact_ids_must_be_unique_and_confined() -> None:
+    for names in (
+        ["../file.md"],
+        ["/tmp/file.md"],
+        [".env"],
+        ["a.md", "a.md"],
+        ["a.py"],
+        ["a/b.md"],
+    ):
+        body = {
+            "finding": "measured",
+            "evidence": "report",
+            "metrics": {},
+            "proposals": [],
+            "artifacts": names,
+        }
+        with pytest.raises(ValueError, match="validation"):
+            report_fields(
+                "HMZ_RESULT: " + json.dumps(body), {"job": "J1", "visit": "V1"}, {}
+            )

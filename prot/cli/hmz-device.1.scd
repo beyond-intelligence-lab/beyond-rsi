@@ -21,6 +21,14 @@ exit, disconnect or job end. Advisory only; external policies still apply.
 With --json, run directs child stdout to stderr and prints one JSON
 document with exit_code and devices.
 
+In assigned device jobs, status also returns the latest guidance_revision
+and guidance from steer in this graph and run when available. The revision
+is the decimal event sequence. The message is capped at 4096 characters
+with guidance_truncated set to "true" when clipped. Poll between commands.
+A poll records the revision read, never adoption. run passes only the revision
+to the command and warns on stderr of unpolled updates. Steering does not
+cancel, rewrite or downgrade a command. Review the update in the parent job.
+
 # OPTIONS
 
 *-h*, *--help*

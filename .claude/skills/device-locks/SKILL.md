@@ -21,8 +21,40 @@ Daemon leases do not control unrelated processes.
 Independent foreground operations on distinct devices may overlap. Never
 wait for another lease while holding one. Request coupled devices together.
 For autonomous phone work and verification always use `on-demand`.
-Acquire `exclusive:remote:ID` inside the driver loop immediately before
-each device operation. Finish the foreground operation and exit to release
+Use `shared:remote:ID` for precision, memory, queries, non-timed checks and
+deployment or cleanup in private job directories. Keep shared inputs read-only.
+Flag possible interference in device-wide memory readings. Reserve
+`exclusive:remote:ID` for speed measurements, timing profiles, calibration
+and inseparable timing pairs. Split mixed scripts into separate commands.
+In the parent job, read `hmz device status` before each batch. Apply new
+guidance within scope. A clipped update needs clarification from B. Keep
+messages out of shell evaluation and public logs. For a Bash driver with
+an existing host file lock, use one stable alias and file across jobs and
+transports. When the revision changes, return to the worker before running
+another operation. After review, set `REVIEWED_STEER` to that revision.
+
+```bash
+phone_operation() {
+    local mode flag context revision
+    context=$(hmz device status) || return 1
+    revision=$(jq -r '.guidance_revision // ""' <<<"$context") || return 1
+    if [[ -n "$revision" && "$revision" != "${REVIEWED_STEER:-}" ]]; then
+        printf 'Read guidance %s with hmz device status before continuing.\n' "$revision" >&2
+        return 75
+    fi
+    case "$1" in
+        accuracy|memory|query|stage|cleanup) mode=shared; flag=-s ;;
+        speed|timing-profile|calibration|pair) mode=exclusive; flag=-x ;;
+        *) return 2 ;;
+    esac
+    shift
+    hmz device run --devices "$mode:remote:${ALIAS:?}" -- \
+        flock "$flag" "${PHONE_LOCK:?}" "$@"
+}
+```
+
+Acquire inside the driver loop immediately before each device operation.
+Finish the foreground operation and exit to release
 before analysis, retries, preparation or waits. Keep only an inseparable
 timing pair together. Never wrap an entire validation suite. Check each
 running job's `device_leases` for holders and waiters; absent means unknown.
@@ -44,6 +76,12 @@ machine. Keep every device process in the foreground. An on-demand command
 receives a resolved `HMZ_DEVICE_CONTEXT` and GPU visibility only for its
 lifetime. A fixed job can reuse, not expand, its grant. Never log the job
 token. Use the lease as the source of truth for HMZ coordination.
+
+Check `guidance_read` against `guidance_revision` in graph status. A poll
+does not establish adoption. For settled jobs inspect `commands` and
+`hmz graph metrics` for wait_ms and held_ms by resolved grant. Held time
+includes process launch and teardown. Use actual benchmark results for
+speed claims.
 
 Keep at most 32 numeric metrics in `HMZ_RESULT`; reference larger tables in evidence.
 `worked` is not an experiment verdict. Ask for `outcome` in `HMZ_RESULT`:
@@ -85,8 +123,8 @@ Example turns (substitute the configured UUID, visits and commands):
 | Two GPUs for one benchmark | `exclusive:gpu:0,exclusive:gpu:1` |
 | Bindable local partition | `exclusive:gpu:0/core/2` |
 | Logical XPU core or whole accelerator | `shared:xpu:npu0/core/3` or `exclusive:xpu:npu0` |
-| ADB smoke test on phone A | `exclusive:remote:phone-a` |
-| HTTP test on that same phone | `exclusive:remote:phone-a` |
+| ADB smoke test on phone A | `shared:remote:phone-a` |
+| HTTP query on that same phone | `shared:remote:phone-a` |
 | SSH benchmark on that same phone | `exclusive:remote:phone-a` |
 | Coordinated local and remote experiment | `shared:gpu:0,exclusive:remote:lab1` |
 

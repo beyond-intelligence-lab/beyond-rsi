@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 from hmz.runtime.graph import Event, Fields, verdict
@@ -20,13 +21,17 @@ def _changes(data: Fields, job: Fields, state: Event, latest: str) -> Fields:
         if "report" in job or "HMZ_RESULT:" not in answer:
             return {}
         report = report_fields(answer, job, state["edges"])
+        if report and "artifacts" in json.loads(report["report"]):
+            raise ValueError(
+                "Cannot reconstruct historical attachments from mutable files."
+            )
         if report and job["status"] == "worked":
             return {"change": "report", **report}
         return {}
 
     candidate = job["candidate"]
     reply = parse_reply(answer)
-    measured = measurement_fields(reply)
+    measured = measurement_fields(reply, job, state["visits"][job["visit"]])
     status = verdict(candidate, reply)
     if status != job["status"] and status != "verified":
         raise ValueError("Recorded verification conflicts with the original reply.")

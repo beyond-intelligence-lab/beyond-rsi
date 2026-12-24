@@ -10,7 +10,13 @@ from rich.console import Console, Group
 from rich.text import Text
 from rich.tree import Tree
 
-from hmz.cli.graph_views import budget_label, lease_lines, proposals, run_label
+from hmz.cli.graph_views import (
+    budget_label,
+    code_links,
+    lease_lines,
+    proposals,
+    run_label,
+)
 
 type Row = dict[str, Any]
 
@@ -87,6 +93,8 @@ def _edge(key: str, edge: Row) -> Text:
     label = Text(f"{symbol} {key} -> {edge['target']} [{decision}]", style=color)
     if edge.get("proposal"):
         label.append(f"  from {edge.get('job', 'B')}", style="dim")
+    if edge.get("origin"):
+        label.append(f"  origin {edge['origin']}", style="magenta")
     if edge.get("reason"):
         label.append("\n  " + _short(edge["reason"]), style="dim")
     return label
@@ -146,6 +154,7 @@ def diagram(state: Row, width: int) -> Group:
         notes.append(line, "cyan")
     visits, edges = state["visits"], state["edges"]
     children = _branches(state)
+    links = code_links(state)
     jobs: dict[str, list[str]] = defaultdict(list)
     for jid, job in state["jobs"].items():
         jobs[job["visit"]].append(jid)
@@ -153,7 +162,9 @@ def diagram(state: Row, width: int) -> Group:
     for tid, item in state["queue"].items():
         status = item["status"]
         if status in {"failed", "interrupted", "queued"}:
-            detail = item.get("summary") or item.get("task", "")
+            detail = (
+                item.get("waiting_for") or item.get("summary") or item.get("task", "")
+            )
             tasks[item["visit"]].append(
                 Text(
                     f"{tid} {item['op']} [{status}]  {_short(detail)}",
@@ -171,6 +182,8 @@ def diagram(state: Row, width: int) -> Group:
             depth = 2
         if key in visits:
             branch = parent.add(_visit(key, visits[key], state, jobs[key]))
+            for link in links.get(key, []):
+                branch.add(Text(link, style="magenta"))
             for task in tasks[key]:
                 branch.add(task)
         else:
@@ -198,6 +211,7 @@ class Browser:
         self.leases = lease_lines(state)
         self.header, self.title, self.notes = _overview(state)
         self.children = _branches(state)
+        self.links = code_links(state)
         for jid, job in state["jobs"].items():
             self.children[job["visit"]].append(jid)
         for tid, task in state["queue"].items():
@@ -302,18 +316,31 @@ class Browser:
             details.append_text(line)
         if key in self.state["visits"]:
             row = self.state["visits"][key]
+            for link in self.links.get(key, []):
+                details.append("\n" + link, "magenta")
             fields = (
                 "goal",
                 "held",
                 "storage",
                 "after",
                 "from_job",
+                "inputs",
                 "base",
                 "candidate",
             )
         elif key in self.state["edges"]:
             row = self.state["edges"][key]
-            fields = ("hypothesis", "reason", "job", "proposal")
+            fields = (
+                "hypothesis",
+                "reason",
+                "job",
+                "proposal",
+                "origin",
+                "source_events",
+                "parent_jobs",
+                "mechanism",
+                "falsification",
+            )
         elif key in self.state["jobs"]:
             row = self.state["jobs"][key]
             for line in lease_lines({"jobs": {key: row}}):
@@ -328,7 +355,17 @@ class Browser:
                 if row.get(field):
                     report = json.loads(row[field])
                     details.append(f"\n{title}", "bold yellow")
-                    for name in ("finding", "protocol", "evidence", "metrics"):
+                    for name in (
+                        "finding",
+                        "protocol",
+                        "evidence",
+                        "metrics",
+                        "skills",
+                        "build",
+                        "samples",
+                        "assessment",
+                        "contributions",
+                    ):
                         if report.get(name):
                             details.append(f"\n{name.title()}: ", "cyan")
                             details.append(str(report[name]))

@@ -66,7 +66,15 @@ def project(events: list[Event]) -> Event:
             if kind == "question":
                 questions[data["question"]] = dict(data)
             job = jobs[data["job"]]
-            for key in ("commands", "outcome", "reason", "checkpoint"):
+            for key in (
+                "commands",
+                "outcome",
+                "reason",
+                "checkpoint",
+                "attachments",
+                "guidance_revision",
+                "guidance_read",
+            ):
                 if key in data:
                     job[key] = data[key]
             if "measurement" in data:

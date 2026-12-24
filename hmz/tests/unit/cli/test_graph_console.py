@@ -703,9 +703,23 @@ def test_compare_uses_resolved_command_allocations() -> None:
         ([first, second], "no unique device"),
         ([second], "devices mismatch"),
         ([first, first], "Verification reports"),
+        ([{"devices": "shared:remote:west"}, first], "Verification reports"),
     ):
         state["jobs"]["J2"]["commands"] = json.dumps(commands)
         assert message in render("/compare V1 V2", state, history)
+    for jid, scope in (("J1", "graph"), ("J2", "op")):
+        data = json.loads(state["jobs"][jid]["measurement"])
+        data["samples"] = [
+            {
+                "shape": "T64",
+                "scope": scope,
+                "mask": "full",
+                "mode": "replay",
+                "repeats": 3,
+            }
+        ]
+        state["jobs"][jid]["measurement"] = json.dumps(data)
+    assert "sample conditions mismatch" in render("/compare V1 V2", state, history)
 
 
 def test_pending_groups_severity_and_announces_transitions_only() -> None:
@@ -918,3 +932,144 @@ def test_idle_delivery_yields_to_foreground(tmp_path: Path) -> None:
         call.answers.assert_called_once()
         assert not console.state["pending"]
         assert console.state["usage"]["background_output"] == 1
+
+
+def test_code_parent_and_proposal_parent_are_independent() -> None:
+    state: Row = {
+        "revision": 14,
+        "paused": False,
+        "run": {},
+        "queue": {},
+        "questions": {},
+        "patches": {"count": 0, "bytes": 0, "limit": 1024},
+        "visits": {
+            "V1": {"node": "A", "status": "verified", "base": "main"},
+            "V2": {"node": "B", "status": "open", "base": "main"},
+            "V3": {
+                "node": "AB",
+                "via": "E2",
+                "from_job": "J1",
+                "base": "sha1",
+                "shared": "main",
+                "status": "open",
+            },
+        },
+        "jobs": {
+            "J1": {
+                "visit": "V1",
+                "role": "verify",
+                "status": "verified",
+                "candidate": "sha1",
+            },
+        },
+        "edges": {
+            "E1": {
+                "source": "V2",
+                "target": "experiment",
+                "decision": "selected",
+                "reason": "try",
+            },
+            "E2": {
+                "source": "E1",
+                "target": "AB",
+                "decision": "selected",
+                "reason": "adapt",
+            },
+        },
+    }
+    console = RichConsole(width=120)
+    with console.capture() as capture:
+        console.print(diagram(state, console.width))
+    research = render("/research", state, [])
+    for out in (render("/graph", state, []), research, capture.get()):
+        assert "Code to V3 via J1" in out
+        assert "Proposal from V2, code from V1/J1" in out
+        assert "Code to V3 via J2" not in out
+    assert "Review passed | published: no" in research
+
+
+def test_graph_waits_separate_proposals_admission_and_command_contention() -> None:
+    state: Row = {
+        "revision": 7,
+        "paused": False,
+        "run": {},
+        "questions": {},
+        "queue": {
+            "T1": {"visit": "V1", "status": "queued", "waiting_for": "CPU capacity"}
+        },
+        "visits": {"V1": {"node": "test", "status": "work"}},
+        "edges": {
+            "E1": {
+                "source": "V1",
+                "target": "later",
+                "decision": "deferred",
+                "reason": "needs data",
+            }
+        },
+        "jobs": {
+            "J1": {
+                "visit": "V1",
+                "status": "running",
+                "device_leases": [
+                    {
+                        "devices": "exclusive:remote:phone",
+                        "state": "held",
+                        "elapsed_seconds": 3,
+                    },
+                    {
+                        "devices": "shared:remote:phone",
+                        "state": "waiting",
+                        "elapsed_seconds": 1,
+                        "waiting_for": "remote:phone held by example/J1/C1 (same job)",
+                    },
+                ],
+            }
+        },
+    }
+    out = render("/graph", state, [])
+    assert "Deferred paths 1 | Queued assignments 1 | Running jobs 1" in out
+    assert "CPU capacity" in out
+    assert "1 held · 1 waiting · 1 blocked by same job" in out
+    assert "held 3s" in out
+    assert "waiting 1s" in out
+
+
+def test_graph_renders_combination_review_and_reference_separately() -> None:
+    state: Row = {
+        "revision": 9,
+        "paused": False,
+        "run": {},
+        "jobs": {},
+        "edges": {},
+        "queue": {},
+        "questions": {},
+        "visits": {
+            v: {"node": v, "status": "verified", "base": "x"}
+            for v in ("V1", "V2", "V3")
+        },
+        "lineage": [
+            {
+                "parent": "V1",
+                "child": "V3",
+                "job": "J1",
+                "candidate": "sha1",
+                "mode": "adapt",
+                "review_job": "J3",
+                "evidence": "changed",
+                "result": "sha3",
+            },
+            {
+                "parent": "V2",
+                "child": "V3",
+                "job": "J2",
+                "candidate": "sha2",
+                "mode": "reference",
+            },
+        ],
+        "patches": {"count": 0, "bytes": 0, "limit": 1024},
+    }
+    for command in ("/graph", "/research"):
+        view = render(command, state, [])
+        assert "To V3 · adapt J1 @ sha1 [reviewed by J3]" in view
+        assert "From V1 · adapt J1 @ sha1 [reviewed by J3]" in view
+        assert "From V2 · reference J2 @ sha2 [context only]" in view

@@ -293,7 +293,19 @@ def lease_lines(state: Row) -> list[str]:
         prefix = f"{jid} · {job.get('visit', '-')}"
         if "device_leases" not in job and job.get("devices") == "on-demand":
             lines.append(f"{prefix} · lease unknown (older daemon)")
-        for lease in job.get("device_leases", []):
+        if revision := job.get("guidance_revision"):
+            polled = revision == job.get("guidance_read")
+            lines.append(
+                f"{prefix} · guidance {revision} · {'polled' if polled else 'pending poll'}"
+            )
+        leases = job.get("device_leases", [])
+        if len(leases) > 1:
+            held = sum(lease["state"] == "held" for lease in leases)
+            own = sum("(same job)" in lease.get("waiting_for", "") for lease in leases)
+            lines.append(
+                f"{prefix} · {held} held · {len(leases) - held} waiting · {own} blocked by same job"
+            )
+        for lease in leases:
             minutes, seconds = divmod(lease["elapsed_seconds"], 60)
             duration = f"{minutes}m{seconds:02}s" if minutes else f"{seconds}s"
             line = f"{prefix} · {lease['state']} {duration} · {lease['devices']}"
@@ -303,12 +315,54 @@ def lease_lines(state: Row) -> list[str]:
     return lines
 
 
+def code_links(state: Row) -> dict[str, list[str]]:
+    """Index explicit code ancestry in both directions, separately from proposal traversal."""
+    from hmz.runtime.graph import origin
+
+    links: dict[str, list[str]] = {}
+    for child, visit in state["visits"].items():
+        job = visit.get("from_job")
+        if not job:
+            continue
+        parent = state["jobs"][job]["visit"]
+        proposal = origin(state["edges"], visit.get("via", ""))
+        links.setdefault(parent, []).append(f"Code to {child} via {job}")
+        if proposal and proposal != parent:
+            links.setdefault(child, []).append(
+                f"Proposal from {proposal}, code from {parent}/{job}"
+            )
+    for edge in state.get("lineage", []):
+        if edge["mode"] == "inherit":
+            continue
+        parent, child, job = edge["parent"], edge["child"], edge["job"]
+        status = "context only" if edge["mode"] == "reference" else "declared"
+        if edge.get("review_job"):
+            status = f"reviewed by {edge['review_job']}"
+        label = f"{edge['mode']} {job} @ {edge['candidate'][:12]} [{status}]"
+        links.setdefault(parent, []).append(f"To {child} · {label}")
+        links.setdefault(child, []).append(f"From {parent} · {label}")
+    return links
+
+
 def _graph(state: Row) -> str:
     run = state["run"]
     mode = "paused" if state["paused"] else run_label(run)
     lines = [f"Graph r{state['revision']} | {mode}"]
     if "limit" in run:
         lines.append(budget_label(run))
+    deferred = sum(e.get("decision") == "deferred" for e in state["edges"].values())
+    queued = {
+        k: q for k, q in state.get("queue", {}).items() if q["status"] == "queued"
+    }
+    if deferred or queued:
+        active = sum(j["status"] == "running" for j in state["jobs"].values())
+        lines.append(
+            f"Deferred paths {deferred} | Queued assignments {len(queued)} | Running jobs {active}"
+        )
+        for key, item in queued.items():
+            lines.append(
+                f"  {key} {item['visit']} · {item.get('waiting_for') or 'pending admission'}"
+            )
     lines.extend(lease_lines(state))
     if run.get("error"):
         lines.append(f"B: {run['error']}")
@@ -319,6 +373,7 @@ def _graph(state: Row) -> str:
     )
     children: dict[str, list[str]] = {}
     labels: dict[str, str] = {}
+    links = code_links(state)
     for key, visit in state["visits"].items():
         children.setdefault(visit.get("via") or "", []).append(key)
         label = f"{key} {visit['node']} [{visit['status']}]"
@@ -328,10 +383,14 @@ def _graph(state: Row) -> str:
             label += f" paused by {visit['held']}"
         if visit.get("after"):
             label += f" after {visit['after']}"
-        labels[key] = label
+        if visit.get("from_job"):
+            label += f" | code from {_lineage(state, visit)}"
+        labels[key] = " | ".join([label, *links.get(key, [])])
     for key, edge in state["edges"].items():
         children.setdefault(edge["source"], []).append(key)
         labels[key] = f"{key} -> {edge['target']} [{edge['decision']}] {edge['reason']}"
+        if edge.get("origin"):
+            labels[key] += f" | origin {edge['origin']}"
     stack = [(key, "") for key in reversed(children.get("", []))]
     while stack:
         key, indent = stack.pop()
@@ -531,11 +590,19 @@ def _pending(state: Row) -> str:
 
 def _lineage(state: Row, visit: Row) -> str:
     source = visit.get("from_job")
-    base = visit["base"][:12]
+    base = visit.get("base", "unknown")[:12]
     if not source:
         return f"shared @ {base}"
     job = state["jobs"][source]
-    return f"{job['visit']}/{source} [{job['status']}] @ {base} | shared @ {visit['shared'][:12]}"
+    shared = visit.get("shared", "unknown")[:12]
+    return f"{job['visit']}/{source} [{job['status']}] @ {base} | shared @ {shared}"
+
+
+def _conditions(report: Row) -> list[tuple[str, str, str, str, int]]:
+    return sorted(
+        (s["scope"], s["shape"], s["mask"], s["mode"], s["repeats"])
+        for s in report.get("samples", [])
+    )
 
 
 def _comparison(state: Row, left: str, right: str) -> str:
@@ -562,6 +629,14 @@ def _comparison(state: Row, left: str, right: str) -> str:
             grants = {
                 command["devices"] for command in json.loads(job.get("commands", "[]"))
             }
+            # Staging and timing may legitimately use different modes on one phone.
+            for grant in grants.copy():
+                if (
+                    grant.startswith("shared:remote:")
+                    and "," not in grant
+                    and (grant.replace("shared:", "exclusive:", 1) in grants)
+                ):
+                    grants.remove(grant)
             if len(grants) != 1:
                 return f"Not comparable: {key} has no unique device allocation."
             allocation = grants.pop()
@@ -576,6 +651,11 @@ def _comparison(state: Row, left: str, right: str) -> str:
     for field in ("environment", "protocol", "devices"):
         if a[field] != b[field]:
             return f"Not comparable: {field} mismatch."
+    for key in ("device", "input", "parent", "baseline_binary"):
+        if a.get("build", {}).get(key) != b.get("build", {}).get(key):
+            return f"Not comparable: build {key} mismatch."
+    if _conditions(a) != _conditions(b):
+        return "Not comparable: sample conditions mismatch."
     common = sorted(a["metrics"].keys() & b["metrics"].keys())
     if not common:
         return "Not comparable: no common metrics."
@@ -590,6 +670,20 @@ def _comparison(state: Row, left: str, right: str) -> str:
     )
 
 
+def _details(report: Row) -> list[str]:
+    lines = [
+        f"    {key.title()}: {json.dumps(report[key], ensure_ascii=False)}"
+        for key in ("assessment", "build", "skills", "contributions")
+        if report.get(key)
+    ]
+    lines.extend(
+        f"    {row['scope']} {row['shape']} mask={row['mask']} {row['mode']} "
+        f"n={row['repeats']} · {row['baseline_ms']} -> {row['candidate_ms']} ms"
+        for row in report.get("samples", [])
+    )
+    return lines
+
+
 def _research(state: Row) -> str:
     usage = state["patches"]
     lines = [
@@ -598,12 +692,19 @@ def _research(state: Row) -> str:
             f"{usage['bytes']} bytes / 64 MiB | {usage['limit'] - usage['bytes']} bytes free"
         )
     ]
+    links = code_links(state)
     for vid, v in state["visits"].items():
         lines.append(
             f"{vid} {v['node']} via {v.get('via') or 'root'} | "
             f"{v['status']} | {v.get('storage', 'live')}"
         )
         lines.append(f"  Code: {_lineage(state, v)}")
+        lines.extend(f"  {link}" for link in links.get(vid, []))
+        if v["status"] in {"verified", "published"}:
+            lines.append(
+                f"  Review passed | published: {'yes' if v['status'] == 'published' else 'no'}"
+                " | speedup requires measurement evidence"
+            )
         reported = False
         for jid, j in state["jobs"].items():
             if j["visit"] != vid:
@@ -620,12 +721,18 @@ def _research(state: Row) -> str:
                         "    Metrics: " + _values(data["metrics"]),
                     ]
                 )
+                lines.extend(_details(data))
             if not j.get("report"):
                 continue
             report = json.loads(j["report"])
             reported = True
             lines.append(f"  {jid} experiment: {report.get('outcome', 'unknown')}")
             lines.append(f"  {jid} self-reported: {report['finding']}")
+            lines.extend(_details(report))
+            if j.get("attachments"):
+                lines.append(
+                    "    Artifacts: " + ", ".join(json.loads(j["attachments"]))
+                )
             lines.append(f"    Evidence: {report['evidence']}")
             lines.append(
                 "    Metrics: "
@@ -634,11 +741,18 @@ def _research(state: Row) -> str:
         if not reported:
             lines.append("  No structured report; metrics unknown.")
     for eid, e in state["edges"].items():
-        if e.get("proposal"):
+        if e.get("proposal") or e.get("origin") or e.get("mechanism"):
             lines.append(
                 f"{eid} {e['source']} -> {e['target']} [{e['decision']}] "
-                f"from {e.get('job', 'B')}: {e.get('hypothesis', e['reason'])}"
+                f"from {e.get('job') or e.get('proposal') or 'human'}: "
+                f"{e.get('hypothesis', e['reason'])}"
             )
+            lines.append(
+                f"  Origin: {e.get('origin', 'unknown')} | Kind: {e.get('mechanism', 'unknown')} "
+                f"| Events: {e.get('source_events', '-')} | Parents: {e.get('parent_jobs', '-')}"
+            )
+            if e.get("falsification") and not e.get("job"):
+                lines.append(f"  Falsify: {e['falsification']}")
             if e.get("job"):
                 lines.append(
                     f"  Gain: {e['gain']} | Cost: {e['cost']} | Falsify: {e['falsification']}"

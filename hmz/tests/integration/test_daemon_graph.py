@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -346,6 +347,9 @@ def test_graph(
         agent = said.split("Default agent: ")[-1].rstrip(".")
         params = {"visit":"V1", "task":"check docs", "agent":agent}
         return json.dumps({"op":"verify", "params":params})
+    if said.startswith(("bench 11", "bench 10")):
+        assert '"from_job":' in said
+        assert "trace #7" in said and "trace#8" in said
     if said.startswith("bench "):
         commit = re.search(r"verify commit ([a-f0-9]+)", said).group(1)
         data = dict(protocol="median-v1",evidence="trace#8",metrics={"ms":int(said.split()[1])})
@@ -1018,10 +1022,12 @@ def test_gpu_planning_and_cancelled_jobs(
     job = run("status")["jobs"][result["job"]]
     assert job["status"] == "worked"
     assert job["checkpoint"] == "run2"
-    assert json.loads(job["commands"]) == [
-        {"devices": "shared:gpu:GPU-a", "exit_code": 7},
-        {"devices": "exclusive:gpu:GPU-a", "exit_code": 0},
+    commands = json.loads(job["commands"])
+    assert [(c["devices"], c["exit_code"]) for c in commands] == [
+        ("shared:gpu:GPU-a", 7),
+        ("exclusive:gpu:GPU-a", 0),
     ]
+    assert all(c["wait_ms"] >= 0 and c["held_ms"] >= 0 for c in commands)
 
 
 def test_graph_evidence_snapshot_and_mixed_reply_recovery(
@@ -1181,9 +1187,10 @@ def test_blocked_experiment_requires_changed_plan_and_reuses_job_lease(
     blocked, repair = state["queue"].values()
     assert blocked["outcome"] == "blocked"
     assert repair["summary"] == "repaired"
-    assert json.loads(state["jobs"][blocked["job"]]["commands"]) == [
-        {"devices": "shared:remote:lab", "exit_code": 0}
-    ]
+    (command,) = json.loads(state["jobs"][blocked["job"]]["commands"])
+    assert command["devices"] == "shared:remote:lab"
+    assert command["exit_code"] == 0
+    assert command["command"] == "C1"
 
 
 def test_device_leases_schedule_parallel_branches(
@@ -1312,6 +1319,15 @@ def test_device_leases_schedule_parallel_branches(
         "verify", "V3", AGENT, "verify lease", "--devices", "exclusive:remote:lab"
     )
     assert verified["status"] == "verified"
+    commands = json.loads(verified["commands"])
+    assert commands[0]["exit_code"] == "interrupted"
+    assert commands[1]["held_ms"] >= 250
+    assert commands[2]["wait_ms"] >= 250
+    summary = run("metrics")["commands"]["exclusive:remote:lab"]
+    assert summary["count"] == len(commands)
+    for key in ("wait_ms", "held_ms"):
+        assert summary[key]["max"] == max(c[key] for c in commands)
+        assert summary[key]["median"] <= summary[key]["p95"] <= summary[key]["max"]
 
 
 def test_phone_lease_hands_off_before_job_finishes(
@@ -1472,7 +1488,13 @@ def test_multiline_terminal_input(
             interact(console, "start")
         assert termios.tcgetattr(slave) == saved
         assert sent == ["前缀行1\n行2\ny\n/quit\n末尾\n下一行\n结束"]
-        output = os.read(master, 4096)
+        # The PTY may deliver the final mode reset in a separate read.
+        output = b""
+        while b"\x1b[?2004l" not in output and select.select([master], [], [], 1)[0]:
+            chunk = os.read(master, 4096)
+            if not chunk:
+                break
+            output += chunk
         assert b"\x1b[?2004h" in output
         assert b"\x1b[?2004l" in output
     finally:
@@ -1831,3 +1853,337 @@ def test_existing_repository(
     checkout = Path(json.loads(capsys.readouterr().out)["path"])
     assert (checkout / "original").read_text() == "committed"
     assert original.read_text() == "private changes"
+
+
+def test_planner_uses_committed_project_guides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            r"""def answer(said):
+    if said.startswith("Graph exploration"):
+        assert '"recipient": "B"' in said
+        assert "pinned-method" in said and "edited-method" not in said
+        assert "missing or not a regular file" in said and "truncated at" in said
+        assert "secret-body" not in said
+        assert "shared:remote:ID" in said and "exclusive remote command per" not in said
+        state = json.loads(said.split("State:\n")[1])
+        if not state["queue"]:
+            return json.dumps(dict(op="work", params=dict(
+                visit="V1", devices="none", task="inspect-guides")))
+        completed = state["jobs"] and state["jobs"]["J1"]["status"] == "worked"
+        return '{"op":"done"}' if completed else '{"op":"wait"}'
+    if said.startswith("inspect-guides"):
+        assert '"recipient": "work"' in said and '"tree_changed": false' in said
+        assert "pinned-method" in said and "edited-method" not in said
+        return "inspected"
+""",
+        )
+    )
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args],
+            cwd=repo,
+            check=True,
+        )
+
+    git("init", "-q")
+    folder = repo / "agents"
+    folder.mkdir()
+    (repo / "AGENTS.md").write_text(
+        "[method](agents/SKILL.md) [gap](agents/missing.md) [too long](agents/large.md) "
+        "[link](agents/link.md) [escape](agents/../secret.md) [file](secret.md)"
+    )
+    (repo / "secret.md").write_text("secret-body")
+    (folder / "link.md").symlink_to("../secret.md")
+    (folder / "large.md").write_text("x" * 13000)
+    (folder / "SKILL.md").write_text("pinned-method")
+    git("add", ".")
+    git("commit", "-qm", "declared guides")
+    call = Call(("graph", "console"), argparse.Namespace(graph="guides", agent=AGENT))
+
+    def rpc(op: str, **params: str) -> dict[str, Any]:
+        return call.client.call("graph." + op, {"graph": "guides", **params})
+
+    try:
+        rpc("init", repo=str(repo))
+        (folder / "SKILL.md").write_text("edited-method")
+        git("commit", "-qam", "different version")
+        rpc("visit", node="baseline", goal="inspect")
+        rpc("explore", agent=AGENT, message="inspect")
+        deadline = time.monotonic() + 25
+        while (state := rpc("status"))["run"]["status"] == "running":
+            assert time.monotonic() < deadline, state["run"]
+            time.sleep(0.05)
+        assert state["run"]["status"] == "done", state["run"]
+        assert state["jobs"]["J1"]["status"] == "worked"
+    finally:
+        call.close()
+
+
+def test_phone_shared_readers_and_timing_barrier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use the real foreground CLI and one host file lock across private visit dirs."""
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            r'''def answer(said):
+    if said.startswith("Graph exploration"):
+        state = json.loads(said.split("State:\n")[1])
+        n = len(state["queue"])
+        if n < 2:
+            return json.dumps(dict(op="work", params=dict(
+                visit=f"V{n+1}", devices="on-demand", task=f"reader{n+1}")))
+        if all(t["status"] == "worked" for t in state["queue"].values()):
+            return '{"op":"done"}'
+        return '{"op":"wait"}'
+    if said.startswith("reader"):
+        import subprocess, time
+        assert "flock -s" in said and "flock -x" in said
+        def run(name, mode, flag):
+            script = """import pathlib,time,sys,os,json
+p = pathlib.Path(sys.argv[1])
+ctx = json.loads(os.environ["HMZ_DEVICE_CONTEXT"])
+assert "guidance" not in ctx
+assert ("guidance_revision" in ctx) == (p.name != "shared")
+p.touch()
+for _ in range(600):
+    if p.with_suffix(".release").exists(): break
+    time.sleep(0.05)
+else: raise TimeoutError()
+"""
+            return subprocess.Popen(["hmz","device","run","--devices",mode+":remote:phone-a",
+                "--","flock",flag,"../phone.lock",sys.executable,"-c",script,name])
+        first = run("shared","shared","-s")
+        for _ in range(600):
+            if pathlib.Path("again").exists(): break
+            time.sleep(0.05)
+        if said.startswith("reader1"):
+            second = run("timing","exclusive","-x")
+        else:
+            update = json.loads(subprocess.check_output(["hmz","device","status"]))
+            assert update["guidance"] == "late validation uses shared"
+            assert update["guidance_read"] == update["guidance_revision"]
+            second = run("late","shared","-s")
+        assert first.wait() == 0 and second.wait() == 0
+        return "done"
+''',
+        )
+    )
+    call = Call(("graph", "console"), argparse.Namespace(graph="barrier", agent=AGENT))
+
+    def rpc(op: str, **params: str) -> dict[str, Any]:
+        return call.client.call("graph." + op, {"graph": "barrier", **params})
+
+    def until(held: int, waiting: int, *files: Path) -> list[dict[str, Any]]:
+        deadline = time.monotonic() + 20
+        while True:
+            state = rpc("status")
+            leases = [
+                entry
+                for j in state["jobs"].values()
+                for entry in j.get("device_leases", [])
+            ]
+            modes = [entry["state"] for entry in leases]
+            if (
+                modes.count("held") == held
+                and modes.count("waiting") == waiting
+                and all(f.exists() for f in files)
+            ):
+                return leases
+            assert state["run"]["status"] == "running", state["run"]
+            assert time.monotonic() < deadline, (state["run"], leases)
+            time.sleep(0.05)
+
+    paths: list[Path] = []
+    try:
+        rpc("init", repo=str(repo))
+        paths.extend(
+            Path(rpc("visit", node=name, goal="verify")["path"])
+            for name in ("first", "second")
+        )
+        first, second = paths
+        (first.parent / "phone.lock").touch()
+        rpc("explore", agent=AGENT, message="check phone isolation")
+        until(2, 0, first / "shared", second / "shared")
+        rpc("steer", message="late validation uses shared")
+        events = rpc("history")["events"]
+        revision = str(next(e["seq"] for e in events if e["kind"] == "steer"))
+        for j in rpc("status")["jobs"].values():
+            assert j["guidance_revision"] == revision
+            assert "guidance_read" not in j
+        (first / "again").touch()
+        until(2, 1)
+        (second / "again").touch()
+        until(2, 2)
+        (second / "shared.release").touch()
+        leases = until(1, 2)
+        assert any("(same job)" in lease.get("waiting_for", "") for lease in leases)
+        assert not (first / "timing").exists()
+        assert not (second / "late").exists()
+        (first / "shared.release").touch()
+        until(1, 1, first / "timing")
+        assert not (second / "late").exists()
+        (first / "timing.release").touch()
+        until(1, 0, second / "late")
+        (second / "late.release").touch()
+        deadline = time.monotonic() + 15
+        while (state := rpc("status"))["run"]["status"] == "running":
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert state["run"]["status"] == "done"
+        by_visit = {j["visit"]: j for j in state["jobs"].values()}
+        assert "guidance_read" not in by_visit["V1"]
+        assert by_visit["V2"]["guidance_read"] == revision
+        assert all(j["guidance_revision"] == revision for j in by_visit.values())
+        timing = json.loads(by_visit["V1"]["commands"])[1]
+        assert timing["wait_ms"] > 0
+        assert timing["held_ms"] > 0
+        assert timing["devices"] == "exclusive:remote:phone-a"
+    finally:
+        for path in paths:
+            for name in ("again", "shared.release", "timing.release", "late.release"):
+                (path / name).touch()
+        call.close()
+
+
+def test_graph_reviewed_combination_and_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = install(tmp_path, monkeypatch)
+    fake = tmp_path / "bin" / "claude"
+    fake.write_text(
+        fake.read_text().replace(
+            "def answer(said):",
+            r"""def answer(said):
+    if said.startswith("register"):
+        return "HMZ_RESULT: " + json.dumps(dict(
+            finding="measured", evidence="trace", metrics={"ms":12}, proposals=[],
+            skills={"measure":"alternate the baseline"},artifacts=["rules.md"]))
+    if said.startswith("review"):
+        commit = re.search(r"verify commit ([a-f0-9]+)", said).group(1)
+        data = dict(protocol="paired",evidence="reviewed",metrics={"ms":10})
+        if said.startswith("review combo"):
+            assert pathlib.Path("A").read_text() == "first"
+            assert pathlib.Path("B").read_text() == "adapted"
+            assert not pathlib.Path("C").exists()
+            base = re.search(r'"base": "([a-f0-9]+)"', said).group(1)
+            data.update(contributions={"J3":"checked the adapted B"},
+                build=dict(revision=commit,parent=base,device="one",input="ids",
+                           binary="child",baseline_binary="parent"),
+                samples=[dict(scope="graph",shape="T64",mask="full",mode="replay",
+                    repeats=3,baseline_ms=12,candidate_ms=10)],
+                assessment=dict(precision="pass",speed="gain",promotion="recommend"))
+        return "PASS " + commit + "\nHMZ_MEASURE: " + json.dumps(data)
+""",
+        )
+    )
+
+    def run(op: str, *args: str, refused: bool = False) -> Any:
+        code = cli.main(["graph", op, "combo", *args, "--json"])
+        output = capsys.readouterr()
+        assert (code != 0) == refused, output
+        return None if refused else json.loads(output.out)
+
+    run("init", str(repo))
+    a = Path(run("visit", "A", "base")["path"])
+    (a / "A").write_text("first")
+    rules = a / "build" / "V1-J1" / "rules.md"
+    rules.parent.mkdir(parents=True)
+    rules.write_text("four methods")
+    run("work", "V1", AGENT, "register")
+    rules.write_text("stale")
+    assert json.loads(run("show")["jobs"]["J1"]["attachments"]) == {
+        "rules.md": "four methods"
+    }
+    parent = run("verify", "V1", AGENT, "review A")
+    b = Path(run("visit", "B", "second")["path"])
+    (b / "B").write_text("original")
+    other = run("verify", "V2", AGENT, "review B")
+    c = Path(run("visit", "C", "reference")["path"])
+    (c / "C").write_text("context")
+    run("verify", "V3", AGENT, "review C")
+    edge = ("edge", "V2", "AB", "test pair", "selected")
+    run(*edge, "--parent-jobs", "J99", refused=True)
+    run(*edge, "--source-events", "999999", refused=True)
+    run(
+        *edge,
+        "--origin",
+        "joint",
+        "--mechanism",
+        "combination",
+        "--source-events",
+        "1",
+        "--parent-jobs",
+        "J1,J3",
+        "--falsification",
+        "regression",
+    )
+    run("decide", "E1", "selected", "reviewed")
+    visit = ("visit", "AB", "adapt B", "--via", "E1", "--from-job", "J2", "--inputs")
+    for bad in ("adapt:J1", "adapt:J2", "adapt:J3,apply:J3", "adapt:J5", "apply:V2"):
+        run(*visit, bad, refused=True)
+    fork = run(*visit, "adapt:J3,reference:J4")
+    assert fork["visit"] == "V4"
+    assert fork["base"] == parent["candidate"]
+    assert json.loads(fork["inputs"])[0]["candidate"] == other["candidate"]
+    assert not (Path(fork["path"]) / "B").exists()
+    state = run("status")
+    assert [r["mode"] for r in state["lineage"]] == ["inherit", "adapt", "reference"]
+    assert all("review_job" not in link for link in state["lineage"])
+    assert state["edges"]["E1"]["origin"] == "joint"
+    assert state["edges"]["E1"]["by"] == "human"
+    (Path(fork["path"]) / "B").write_text("adapted")
+    child = run("verify", "V4", AGENT, "review combo")
+    links = run("show")["lineage"]
+    assert links == run("status")["lineage"]
+    assert all(link["child"] == "V4" for link in links)
+    assert links[1]["review_job"] == child["job"]
+    assert links[1]["result"] == child["candidate"]
+    assert links[1]["parent"] == "V2"
+    assert "review_job" not in links[2]
+    assert run("summary")["origins"] == {"joint": 1}
+    assert run("summary")["mechanisms"] == {"combination": 1}
+    metrics = run("metrics")["records"]
+    assert metrics["J1"]["skills"] == {"measure": "alternate the baseline"}
+    assert metrics["J5"]["assessment"]["speed"] == "gain"
+    assert metrics["J5"]["samples"][0]["scope"] == "graph"
+    schemas = Path(__file__).resolve().parents[3] / "prot" / "daemon" / "schemas"
+    for name, body in (
+        ("graph-measurement", json.loads(child["measurement"])),
+        (
+            "research-result",
+            json.loads(run("show")["jobs"]["J1"]["report"]) | {"proposals": []},
+        ),
+    ):
+        schema = json.loads((schemas / f"{name}.schema.json").read_text())
+        Draft202012Validator.check_schema(schema)
+        Draft202012Validator(schema).validate(body)
+    validator = Draft202012Validator(
+        json.loads((schemas / "graph-event.schema.json").read_text())
+    )
+    for event in run("history")["events"]:
+        validator.validate(event)
+    for number, mode in enumerate(("link", "long", "directory"), 6):
+        visit_id = run("visit", mode, "invalid file")
+        path = Path(visit_id["path"]) / "build" / f"{visit_id['visit']}-J{number}"
+        path.parent.mkdir()
+        if mode == "directory":
+            path.symlink_to(rules.parent)
+        else:
+            path.mkdir()
+            if mode == "link":
+                (path / "rules.md").symlink_to(rules)
+            else:
+                (path / "rules.md").write_bytes(b"a" * 8193)
+        run("work", visit_id["visit"], AGENT, "register", refused=True)
+        failed = run("status")["jobs"][f"J{number}"]
+        assert failed["status"] == "failed"
+        assert "attachments" not in failed

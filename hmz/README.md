@@ -272,6 +272,15 @@ from the published baseline by default.
 > the exact candidate verified in V2, not from V1. Show me which commit it
 > used. Leave V3 aside and verify the new candidate independently.
 
+**Combining two candidates.** In a separate experiment, use `--via E8`
+for the selected proposal and `--from-job J14` for the starting checkout.
+Add `--inputs adapt:J15,reference:J16` to record a second mechanism and
+a reference. B still assigns the adaptation and the independent review.
+Inspect `hmz graph status "$G" --json | jq '.lineage'` to see each
+source commit and the resulting candidate. An adaptation has review
+evidence only after the verifier reports the contributing job in
+`HMZ_MEASURE.contributions` and the candidate passes review.
+
 **4. Compare and publish.** V4 needs its own evidence. A worker finishing
 does not mean the experiment passed.
 
@@ -310,12 +319,21 @@ on that device, including its subresources. An on-demand lease lasts only
 for the command that needs the device. None of these leases protects files.
 
 For phone experiments, schedule `on-demand` and put the lease **inside**
-the driver loop. Prepare inputs before acquiring, then run one foreground
-operation (or one inseparable A/B timing pair) with
-`hmz device run --devices exclusive:remote:phone-a -- ./measure-pair`.
+the driver loop. Run precision, memory, queries and private staging with
+`hmz device run --devices shared:remote:phone-a -- ./accuracy`.
+Reserve `hmz device run --devices exclusive:remote:phone-a -- ./measure-pair`
+for speed runs, timing profiles, calibration or one inseparable timing pair.
+If another tool requires a file lock, take it inside the command using the
+same file with `flock -s` for shared access and `flock -x` for timing.
 Exit the command before scoring, waiting or preparing the next case.
 Use the same phone alias for ADB and other transports. Do not wrap a
-whole validation suite: the daemon cannot split a running command.
+whole validation suite. The daemon cannot split a running command.
+
+Between commands the parent worker can poll `hmz device status` for
+updated guidance. A matching `guidance_read` and `guidance_revision`
+shows the latest message was requested. Check the actual commands to
+verify the change. After jobs finish, `hmz graph metrics "$G" --json`
+separates lease waiting and holding time from experiment records.
 
 In this example, two workers need to edit the same file in V2. V3 can
 build independently. Read from top to bottom to see when each lock is free.

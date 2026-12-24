@@ -12,6 +12,21 @@
     "data": {"type":"object", "additionalProperties":{"type":"string"},
       "properties":{
         "from_job":{"type":"string","pattern":"^J[1-9][0-9]*$"},
+        "inputs":{"type":"string","contentMediaType":"application/json","contentSchema":{"type":"array","minItems":1,"maxItems":8,"items":{
+          "type":"object","additionalProperties":false,"required":["job","visit","candidate","mode"],
+          "properties":{"job":{"type":"string"},"visit":{"type":"string"},"candidate":{"type":"string"},"mode":{"enum":["apply","adapt","reference"]}}
+        }}},
+        "commands":{"type":"string","contentMediaType":"application/json","contentSchema":{"type":"array","items":{
+          "type":"object","required":["devices","exit_code"],
+          "properties":{"command":{"type":"string"},"devices":{"type":"string"},"exit_code":{"type":["integer","string"]},"wait_ms":{"type":"integer","minimum":0},"held_ms":{"type":"integer","minimum":0}}
+        }}},
+        "attachments":{"type":"string","contentMediaType":"application/json","contentSchema":{"type":"object","maxProperties":4,"additionalProperties":{"type":"string"}}},
+        "origin":{"enum":["user","operator","worker","joint","B"]},
+        "mechanism":{"enum":["new","combination","tuning","measurement"]},
+        "source_events":{"type":"string","pattern":"^[1-9][0-9]*(,[1-9][0-9]*){0,15}$"},
+        "parent_jobs":{"type":"string","pattern":"^J[1-9][0-9]*(,J[1-9][0-9]*){0,15}$"},
+        "guidance_revision":{"type":"string","pattern":"^[1-9][0-9]*$"},
+        "guidance_read":{"type":"string","pattern":"^[1-9][0-9]*$"},
         "shared":{"type":"string","description":"Shared branch tip when forking a candidate"},
         "measurement":{"type":"string","contentMediaType":"application/json","contentSchema":{"$ref":"graph-measurement.schema.json"}}
       }

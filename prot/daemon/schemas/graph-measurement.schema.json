@@ -2,7 +2,42 @@
   "$schema":"https://json-schema.org/draft/2020-12/schema",
   "type":"object","additionalProperties":false,
   "required":["protocol","evidence","metrics"],
+  "$defs":{"text":{"type":"string","minLength":1,"maxLength":1024,"pattern":"\\S"}},
+  "dependentRequired":{"samples":["build"]},
+  "allOf":[
+    {"if":{"required":["assessment"],"properties":{"assessment":{"properties":{"speed":{"not":{"const":"untested"}}}}}},
+     "then":{"required":["samples"],"properties":{"samples":{"contains":{"properties":{"mode":{"const":"replay"}}}}}}},
+    {"if":{"required":["assessment"],"properties":{"assessment":{"properties":{"promotion":{"const":"recommend"}}}}},
+     "then":{"properties":{"assessment":{"properties":{"precision":{"const":"pass"},"speed":{"const":"gain"}}}}}}
+  ],
   "properties":{
+    "skills":{"type":"object","minProperties":1,"maxProperties":8,"propertyNames":{"pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,63}$"},"additionalProperties":{"$ref":"#/$defs/text"}},
+    "build":{"type":"object","additionalProperties":false,
+      "required":["revision","parent","binary","baseline_binary","device","input"],
+      "properties":{
+        "revision":{"$ref":"#/$defs/text"},"parent":{"$ref":"#/$defs/text"},
+        "binary":{"$ref":"#/$defs/text"},"baseline_binary":{"$ref":"#/$defs/text"},
+        "device":{"$ref":"#/$defs/text"},"input":{"$ref":"#/$defs/text"}
+      }
+    },
+    "samples":{"type":"array","minItems":1,"maxItems":32,"items":{
+      "type":"object","additionalProperties":false,
+      "required":["scope","shape","mask","mode","repeats","baseline_ms","candidate_ms"],
+      "properties":{
+        "scope":{"enum":["op","graph"]},"shape":{"$ref":"#/$defs/text"},"mask":{"$ref":"#/$defs/text"},
+        "mode":{"enum":["replay","trace"]},"repeats":{"type":"integer","minimum":1},
+        "baseline_ms":{"type":"number","exclusiveMinimum":0},"candidate_ms":{"type":"number","exclusiveMinimum":0}
+      }
+    }},
+    "assessment":{"type":"object","additionalProperties":false,
+      "required":["precision","speed","promotion"],
+      "properties":{
+        "precision":{"enum":["pass","fail","unknown"]},
+        "speed":{"enum":["gain","neutral","regression","untested"]},
+        "promotion":{"enum":["recommend","hold","reject"]}
+      }
+    },
+    "contributions":{"type":"object","minProperties":1,"maxProperties":8,"propertyNames":{"pattern":"^J[1-9][0-9]*$"},"additionalProperties":{"$ref":"#/$defs/text"}},
     "protocol":{"type":"string","minLength":1,"maxLength":1024,"pattern":"\\S"},
     "evidence":{"type":"string","minLength":1,"maxLength":1024,"pattern":"\\S"},
     "metrics":{"type":"object","minProperties":1,"maxProperties":32,"propertyNames":{"pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,63}$"},"additionalProperties":{"type":"number"}}

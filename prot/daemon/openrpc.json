@@ -9427,7 +9427,7 @@
     {
       "name": "graph.device",
       "summary": "Inspect or use a local job's devices.",
-      "description": "Private job token from HMZ_DEVICE_TOKEN, never stored in graph history. status returns graph, job, devices and gpu_allowlist. acquire requires an explicit shared/exclusive devices request; wait in FIFO conflict order for on-demand, otherwise reuse a covered job lease without upgrading. Returns resolved context. One active command per connection; release on that connection with exit_code (omit if interrupted), or on disconnect or job end. Release returns the job context. Record resolved devices and exit_code or interrupted in commands (JSON string array of records) on job settlement. Invalid or expired context, unsupported request or conflicting state: 400.",
+      "description": "Private job token from HMZ_DEVICE_TOKEN, never stored in graph history. status returns graph, job, devices and gpu_allowlist. Assigned jobs can poll the latest steer in their run via guidance_revision (decimal event sequence), guidance (first 4096 characters) and optional guidance_truncated ('true'). Only status returns guidance text. acquire requires explicit shared/exclusive devices, waits in FIFO conflict order for on-demand or reuses a covered grant without upgrading. Returns resolved context with guidance_revision when available. One active command per connection, released with exit_code (omit if interrupted), on disconnect or job end. Release returns job context. Settlement commands is a JSON array of command (Cn), resolved devices, exit_code or interrupted, wait_ms (enqueue to admission) and held_ms (admission to release). Historical records may omit times. Invalid or expired context, unsupported request or conflicting state: 400.",
       "paramStructure": "by-name",
       "params": [
         {"name":"token","required":true,"schema":{"type":"string","minLength":1}},
@@ -9471,6 +9471,9 @@
               "additionalProperties": {
                 "type": "object",
                 "properties": {
+                  "guidance_revision":{"type":"string","description":"Latest steer offered to this assigned device job."},
+                  "guidance_read":{"type":"string","description":"Latest steer polled by the job, not proof of application."},
+                  "attachments":{"type":"string","description":"JSON object of registered text files frozen at work completion."},
                   "device_leases": {
                     "type": "array",
                     "description": "Live grants and pending requests. Empty means idle; omitted means unknown. Never includes private tokens, command lines or socket paths.",
@@ -9478,7 +9481,8 @@
                   }
                 }
               }
-            }
+            },
+            "lineage":{"$ref":"#/components/schemas/GraphLineage"}
           }
         }
       },
@@ -9507,7 +9511,7 @@
     {
       "name": "graph.steer",
       "summary": "Append human guidance to an active run and invalidate outstanding planning.",
-      "description": "Append human guidance to an active run and invalidate outstanding planning. Returns run and message. Unknown graph, invalid input, draining or conflicting state: 400.",
+      "description": "Append human guidance to an active run and invalidate outstanding planning. Assigned jobs of this graph and run can poll the latest guidance through graph.device status. Does not preempt or change outstanding leases. Returns run and message. Unknown graph, invalid input, draining or conflicting state: 400.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9745,7 +9749,8 @@
       "result": {
         "name": "show",
         "schema": {
-          "type": "object"
+          "type": "object",
+          "properties": {"lineage":{"$ref":"#/components/schemas/GraphLineage"}}
         }
       },
       "errors": [
@@ -9816,7 +9821,7 @@
     {
       "name": "graph.visit",
       "summary": "Create a detached visit from the shared tip or a historical candidate.",
-      "description": "Returns visit, node, goal, path, base, via, after. Optional from_job requires a selected via path and a local verified or rejected verify job. Returns also from_job and shared (tip at creation); base is the immutable candidate. New visits start open. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. after: comma-separated required published visits. All proposals in the path require selection by a human or, only under b-only, by B.",
+      "description": "Returns visit, node, goal, path, base, via, after. Optional from_job requires a selected via path and a local verified or rejected verify job. Returns also from_job and shared (tip at creation). Base is the immutable candidate. Optional inputs with via name distinct additional earlier reviewed candidates in this graph, excluding base. Returns inputs as a JSON string array of job, visit, candidate and mode. Declarations never merge code. New visits start open. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. after: comma-separated required published visits. All proposals in the path require selection by a human or, only under b-only, by B.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9854,6 +9859,7 @@
           }
         },
         {"name":"from_job","schema":{"type":"string","pattern":"^J[1-9][0-9]*$"}},
+        {"name":"inputs","schema":{"type":"string","maxLength":256,"pattern":"^(apply|adapt|reference):J[1-9][0-9]*(,(apply|adapt|reference):J[1-9][0-9]*){0,7}$"}},
         {
           "name": "idem",
           "schema": {
@@ -9898,7 +9904,7 @@
     {
       "name": "graph.edge",
       "summary": "Record a selected, deferred or rejected edge from a visit or edge to a node.",
-      "description": "Record a selected, deferred or rejected edge from a visit or edge to a node. With proposal true record a deferred B proposal requiring separate selection by a human or, only under b-only, by B. Returns edge and inputs. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start.",
+      "description": "Record a selected, deferred or rejected edge from a visit or edge to a node. With proposal true record a deferred B proposal requiring separate selection by a human or, only under b-only, by B. Optional origin is declared authorship independent of the decision actor. Omitted origin is unknown. source_events are unique earlier event numbers in this graph. parent_jobs are unique earlier completed jobs with structured evidence. Returns edge and inputs. Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -9937,6 +9943,11 @@
           }
         },
         {"name":"proposal","schema":{"type":"boolean"}},
+        {"name":"origin","schema":{"type":"string","enum":["user","operator","B","worker","joint"]}},
+        {"name":"source_events","schema":{"type":"string","maxLength":256,"pattern":"^[1-9][0-9]*(,[1-9][0-9]*){0,15}$"}},
+        {"name":"parent_jobs","schema":{"type":"string","maxLength":256,"pattern":"^J[1-9][0-9]*(,J[1-9][0-9]*){0,15}$"}},
+        {"name":"mechanism","schema":{"type":"string","enum":["new","combination","tuning","measurement"]}},
+        {"name":"falsification","schema":{"type":"string","pattern":"\\S","maxLength":1024}},
         {
           "name": "idem",
           "schema": {
@@ -9981,7 +9992,7 @@
     {
       "name": "graph.work",
       "summary": "Run an independent chat in the visit and wait. Explicit turn cancellation or a final standalone unquoted notice outside code matching (case-insensitive) 'Info: Operation cancelled by user' (also canceled, optional Info: and final period) refuses the call (400) and records cancelled on the job and assignment; retain any answer without accepting partial results or questions. Legacy cancelled replies are inspection-only in reconciliation.",
-      "description": "Run an independent chat in the visit and wait. Optional lock excludes other holders in this graph. Returns job, visit, status, answer, chat and candidate (empty). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. Subsequent tasks receive replies. HMZ_RESULT: JSON per research-result.schema.json adds an unverified report and up to four deferred proposals. Markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail. Deduplicate proposals by source visit and normalized target.",
+      "description": "Run an independent chat in the visit and wait. Optional lock excludes other holders in this graph. Returns job, visit, status, answer, chat and candidate (empty). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. Subsequent tasks receive replies. HMZ_RESULT: JSON per research-result.schema.json adds an unverified report and up to four deferred proposals. Markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail. Deduplicate proposals by source visit and normalized target. For optional report details bind build.parent and build.revision to the visit base. Store registered artifact names as attachments (JSON string mapping names to UTF-8 text) from build/VISIT-JOB in the visit. Only private regular files up to 8192 bytes without symlinks, hard links or NULs. Speed claims require uninstrumented paired replay and matching direction. Recommendation requires passing precision, gain and no replay regression or conflicting outcome.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -10073,7 +10084,7 @@
     {
       "name": "graph.verify",
       "summary": "Snapshot nonignored work and verify in a fresh read-only chat. Cancellation as in graph.work records cancelled (400) even with a partial PASS; retain any answer without accepting results or questions. Legacy cancelled replies are inspection-only in reconciliation.",
-      "description": "Snapshot nonignored work and verify in a fresh read-only chat. One standalone PASS <exact commit> with no conflicting PASS or FAIL verifies, otherwise rejected. A heading or emphasized FAIL also conflicts; formatted PASS never grants acceptance. Returns job, visit, status, answer, chat and candidate. Optional HMZ_MEASURE: JSON per graph-measurement.schema.json adds measurement (JSON string) to result and projected job, bound to candidate and fingerprint. Verdicts and markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail the job (400). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. After a reply only verify is admitted for this visit and reuses the exact candidate.",
+      "description": "Snapshot nonignored work and verify in a fresh read-only chat. One standalone PASS <exact commit> with no conflicting PASS or FAIL verifies, otherwise rejected. A heading or emphasized FAIL also conflicts; formatted PASS never grants acceptance. Returns job, visit, status, answer, chat and candidate. Optional HMZ_MEASURE: JSON per graph-measurement.schema.json adds measurement (JSON string) to result and projected job, bound to candidate and fingerprint. Verdicts and markers may appear among prose on unquoted top-level lines outside inline and block code; JSON may span lines or use a JSON fence. Consecutive JSON objects, invalid, duplicate or conflicting records fail the job (400). Graph names match [A-Za-z0-9_-]{1,64}. Invalid inputs, graph state or Git operation: 400. Chat errors as chat.start. HMZ_ASK: question yields waiting, releases resources and records the question. Optional conductor defaults to job agent unless graph feedback overrides it. User route waits; b-first asks B then escalates on abstention; b-only never escalates. Decisions follow graph.resolve. After a reply only verify is admitted for this visit and reuses the exact candidate. When present, build.parent and revision match the visit base and verified snapshot respectively. Timing and promotion checks as for graph.work. contributions can only cite declared apply/adapt jobs. A passing review supplies evidence for the corresponding lineage links.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -13454,6 +13465,18 @@
           "jobs": {"type": "integer", "minimum": 0}
         },
         "additionalProperties": false
+      },
+      "GraphLineage": {
+        "type":"array",
+        "description":"Directed visit links, independent of proposal edges. inherit records checkout. apply/adapt are declared until the child candidate passes review with explicit contribution evidence. reference never implies contribution.",
+        "items":{"type":"object","additionalProperties":false,
+          "required":["parent","child","job","candidate","mode"],
+          "properties":{
+            "parent":{"type":"string"},"child":{"type":"string"},"job":{"type":"string"},
+            "candidate":{"type":"string"},"mode":{"type":"string","enum":["inherit","apply","adapt","reference"]},
+            "review_job":{"type":"string"},"evidence":{"type":"string"},"result":{"type":"string"}
+          }
+        }
       },
       "GraphDeviceLease": {
         "type": "object",

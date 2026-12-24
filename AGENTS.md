@@ -59,7 +59,10 @@ hmz graph steer "$G" "$GUIDANCE" --json
 
 Include the target, baseline, success criteria, workloads, allowed tools,
 paths and devices, CPU limits, artifact location, independent verification
-and stop conditions in `GOAL`. Respect the target project's protocols and
+and stop conditions in `GOAL`. Active device jobs can poll the latest steer,
+so keep guidance suitable for all workers on the run. A matching
+`guidance_read` and `guidance_revision` records a poll only. Verify adoption
+against the job's actual operations. Respect the target project's protocols and
 permissions. Report missing permissions rather than expanding them. Use
 `--max-seconds` or `--max-tokens` when requested; never default to unlimited
 work. Record the returned run ID. A launch receipt is not evidence of a job
@@ -121,6 +124,21 @@ fixtures from real runs, startup from steady state, and isolated kernels
 from end-to-end results. Report baseline, candidate, paired counts, medians,
 quality and memory when available. Missing metrics are unknown, not zero.
 
+## Check an optimization result
+
+- Read `lineage` in graph status alongside proposal edges. Only inherit
+  establishes checkout. Check review_job, result and evidence before
+  counting an apply or adapt link as a reviewed contribution. A reference
+  alone is context. Use `origin` for declared authorship and `by` for the
+  latest decision. Count omitted fields as unknown.
+- Use `hmz graph metrics "$G" --json` to separate paired replay samples
+  by scope and input. Inspect assessment and publication independently.
+  Use its commands section to diagnose lease wait and hold durations.
+- Workers can register up to four shareable text filenames in HMZ_RESULT
+  artifacts under `build/VISIT-JOB/` using the actual IDs. Capture rules
+  and limits in the report. Job attachments preserve the small files even
+  if the working copy changes.
+
 ## Diagnose and control
 
 - **Resource waits:** inspect `profile`, active jobs, queue `waiting_for`
@@ -129,9 +147,13 @@ quality and memory when available. Missing metrics are unknown, not zero.
   waiting, not measuring. Follow the blocker across jobs before assuming
   deadlock. Use the `device-locks` skill for scheduling. Ask B to use
   `on-demand` for mixed jobs and one stable alias across transports.
-  Inside a job, wrap only the foreground device operation or inseparable
-  timing pair in `hmz device run --devices "exclusive:remote:$ALIAS" -- ...`.
-  Release before analysis or waiting. Never bypass the lease to probe a phone.
+  In the launch goal and each mixed job, specify on-demand phone access.
+  Use `shared:remote:$ALIAS` for precision, memory, queries and private
+  staging and cleanup. Reserve `exclusive:remote:$ALIAS` for speed tests,
+  timing profiles, calibration and indivisible timing pairs. If the project
+  uses a file lock, pair shared with `flock -s` and exclusive with `flock -x`
+  on the same file inside the foreground command. Release both before builds,
+  analysis or waiting. See the driver example in the device-locks skill.
 - **Errors:** check exit status, stderr and JSON `error.code`/`error.message`.
   Distinguish CLI errors, daemon reachability, failed plans, worker failures
   and valid negative results. Inspect `run.reason`, `run.last`, recent events

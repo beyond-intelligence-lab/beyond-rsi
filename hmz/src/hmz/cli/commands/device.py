@@ -39,6 +39,12 @@ def _execute(call: Call, client: Client, token: str) -> int:
         raise Unread("Expected a foreground command after --.")
     context = client.graphs.device(token, "acquire", devices=call.devices)
     try:
+        revision = context.get("guidance_revision")
+        if revision and revision != context.get("guidance_read"):
+            print(
+                f"Graph guidance {revision} available. Check hmz device status in the parent job.",
+                file=sys.stderr,
+            )
         env = os.environ.copy()
         env.pop("HMZ_DEVICE_TOKEN", None)
         env.pop("HMZ_DEVICE_SOCKET", None)
@@ -89,6 +95,10 @@ COMMANDS = (
                         ("job", "job identifier"),
                         ("devices", "job allocation"),
                         ("gpu_allowlist", "configured GPU UUIDs"),
+                        ("guidance_revision", "latest steer event number"),
+                        ("guidance_read", "last polled event number"),
+                        ("guidance", "latest guidance for this run"),
+                        ("guidance_truncated", "true for a clipped update"),
                     )
                 ),
             ),

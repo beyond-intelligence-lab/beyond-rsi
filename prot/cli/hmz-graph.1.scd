@@ -48,9 +48,11 @@ hmz-graph - manage research visits and verified results
 
 *hmz graph direct* _GRAPH_ _AGENT_ _MESSAGE_ [*--chat* _CHAT_] [*--allow* _OP_]
 
-*hmz graph visit* _GRAPH_ _NODE_ _GOAL_ [*--via* _EDGE_] [*--after* _VISITS_] [*--from-job* _JOB_]
+*hmz graph visit* _GRAPH_ _NODE_ _GOAL_ [*--via* _EDGE_] [*--after* _VISITS_] [*--from-job* _JOB_] [*--inputs* _LIST_]
 
 *hmz graph edge* _GRAPH_ _SOURCE_ _TARGET_ _REASON_ _DECISION_
+\[*--origin* _ROLE_] [*--source-events* _LIST_] [*--parent-jobs* _LIST_]
+\[*--mechanism* _KIND_] [*--falsification* _TEST_]
 
 *hmz graph work* _GRAPH_ _VISIT_ _AGENT_ _TASK_ [*--lock* _RESOURCE_] [*--devices* _REQUEST_]
 
@@ -149,7 +151,11 @@ selection, resume or exploration is started by reconciliation.
 Verification may include one HMZ_MEASURE: JSON object conforming to
 graph-measurement.schema.json. Invalid measurements fail the job.
 Only current verified candidates with matching protocol and known matching
-environment fingerprints are compared on common metric keys. Values are
+environment fingerprints are compared on common metric keys. Paired reports
+must match device, input, parent, baseline binary and sample conditions.
+For one remote device, shared staging plus exclusive timing is comparable
+to the same exclusive timing grant. A shared grant alone cannot substantiate
+remote speed claims. Values are
 verification-session reports, not proof of reproduction or improvement.
 
 GRAPH is a daemon-local name of 1-64 ASCII letters, digits, underscores or
@@ -186,8 +192,10 @@ entry measures whole seconds since acquisition or enqueue respectively.
 waiting_for identifies the current blocker when known. An empty array
 means no lease or request; absence on older daemons means unknown.
 These snapshots do not advance the graph revision or enter job history.
-For autonomous phone experiments use on-demand and acquire exclusive
-remote access only for one device operation or inseparable timing pair.
+For autonomous phone experiments use on-demand. Use shared remote access for
+accuracy, memory, queries and job-private staging. Reserve exclusive access
+for speed, timing profiles, calibration or one inseparable timing pair.
+If a project also uses flock, match -s or -x inside the lease.
 Release before analysis, unrelated work or waiting. Explicit fixed
 job grants retain their original lifetime.
 Independent foreground operations on distinct devices may overlap. Never
@@ -203,13 +211,29 @@ holders then profile order. Jobs record the resolved UUID. Explicit
 device jobs and configured jobs receive HMZ_DEVICE_CONTEXT (JSON graph,
 job, devices, gpu_allowlist) and a private HMZ_DEVICE_TOKEN for the local
 daemon. Command results are retained on settlement as commands (JSON array
-of resolved devices and exit status or interrupted). See *hmz-device*(1).
+of command ID, resolved devices, exit status or interrupted, wait_ms from
+enqueue to admission and held_ms from admission to release, measured by the
+daemon using a monotonic clock. These do not measure kernel time. Historical
+records may omit durations. Assigned device jobs may poll active guidance.
+guidance_revision is the latest offered event and guidance_read the latest
+polled revision, including on settlement. See *hmz-device*(1).
 
 visit creates a detached worktree from the graph tip by default, returning its path
 and a V-number. Repeating NODE creates a new visit. edge records a path
 from a visit or an edge to a node with its reason and decision (selected,
 deferred or rejected), returning an E-number. Only selected edges to
 NODE may be traversed.
+
+show and status expose lineage as directed parent/child Visit links with
+job, frozen candidate and mode. inherit records checkout. apply and adapt
+are declarations until a verified current candidate explicitly reports
+contributions keyed by those Job IDs. Such links include review_job, result
+and evidence. reference is context only. No link merges a patch or inherits a
+verdict. /graph and /research show forward and reverse references.
+
+B and assigned workers receive bounded read-only Markdown references from
+direct agents/ links in the graph base AGENTS.md. At most six regular files
+are included, each at most 64 KiB and 12288 characters, with gaps marked.
 
 Workers may include one HMZ_RESULT: followed by a JSON object conforming to
 research-result.schema.json. Reports are unverified and attached to their
@@ -226,6 +250,27 @@ Optional experiment outcome (success, negative, blocked or partial) is
 separate from job status. Blocked and partial require reason and checkpoint.
 Missing outcome means unknown. B should repair prerequisites before retrying,
 not repeat blocked requests unchanged.
+
+Reports can include skills mapping names to rules, build identifiers,
+paired samples and assessment per the result and measurement schemas.
+Build parent matches the visit base. Revision matches the frozen candidate
+for verification or the working baseline for work. Record distinct scope,
+shape, mask, repeats and paired times in ms per sample. Only uninstrumented
+replay supports a speed verdict. Gain and regression require evidence in
+that direction. Recommendation requires passing precision and gain without
+a replay regression. Negative, partial or blocked outcomes cannot recommend.
+A measurement may identify specific applied or adapted inputs by job with
+contributions. A verdict never publishes automatically.
+
+Worker proposals may include origin and mechanism using the same vocabulary
+as edge. The author stays unknown if omitted, even when the submitter is known.
+
+Workers may register up to four artifacts by simple .md, .txt or .json
+filenames under build/VISIT-JOB within the assigned visit. Use only
+shareable evidence. The daemon freezes the UTF-8 text into attachments
+(JSON string keyed by filename) on work completion. It refuses symlinks,
+hard links, non-regular files, NUL bytes, missing files and files larger
+than 8192 bytes. Replay does not reopen paths.
 
 archive stores a compressed Git binary diff against the visit base and
 removes only the detached visit worktree after a verified round trip.
@@ -250,7 +295,7 @@ JSON after a marker may span lines or use a JSON fence. Consecutive JSON
 objects, multiple or conflicting records are
 not accepted. The original reply is retained.
 An explicit turn cancellation or a final standalone, unquoted notice
-`Info: Operation cancelled by user` (also canceled, optional Info: and
+*Info: Operation cancelled by user* (also canceled, optional Info: and
 final period, case insensitive) outside code refuses work or verify (400).
 Record cancelled instead of failed for the job and its assignment. Keep
 historical events unchanged.
@@ -339,14 +384,18 @@ metrics and summary each read one graph status snapshot without starting
 a model. Both return revision and run (latest run ID or empty string).
 metrics returns records across the graph keyed by job: visit, status,
 candidate, fingerprint, source (report or measurement), numeric metrics,
-evidence and available protocol or outcome. Omit jobs without a record.
+evidence, available protocol, outcome, skills, build, samples, assessment
+and contributions. Omit jobs without a record. commands groups timed leases
+by resolved grant with sample counts, median, nearest-rank p95 and maximum
+wait_ms and held_ms across jobs. Omit historical records without timings.
 Never combine measurements or infer verification from a worker report.
 summary returns graph-wide job status counts (jobs), outcome counts
 (outcomes), verified or published visit IDs mapped to commits (candidates),
 and latest (run state, budgets, reason, errors, summary and checkpoint when
 available, assignment status counts and per-assignment results with job,
 visit, status, outcome, reason, checkpoint, finding or error when available).
-No run yields empty latest. Do not infer experiment failure from cancellation.
+origins and mechanisms count proposal provenance and kinds separately,
+including unknowns. No run yields empty latest. Do not infer experiment failure from cancellation.
 
 Decision, time and token limits stop new assignments, not already queued
 or running work. After those assignments settle, status changes to
@@ -444,6 +493,30 @@ without undoing existing visits. Both wake a waiting conductor.
 
 *--allow* _OP_
 	Authorize one visit, edge, work, verify, publish, pause or resume.
+
+*--inputs* _LIST_
+	With --via, name up to eight comma-separated apply:JOB, adapt:JOB or
+	reference:JOB entries (256 characters total). Each must refer to an
+	earlier verified or rejected verification in this graph. Candidates
+	must be distinct and different from base. Returns inputs as a JSON
+	string array with job, visit, candidate and mode.
+
+*--origin* _ROLE_
+	Declared idea source (user, operator, B, worker or joint), independent
+	of the decision maker. Omitted means unknown.
+
+*--source-events* _LIST_
+	Up to 16 unique earlier event numbers, comma-separated, 256 characters.
+
+*--parent-jobs* _LIST_
+	Up to 16 unique completed Job IDs with a report or measurement,
+	comma-separated, 256 characters.
+
+*--mechanism* _KIND_
+	One of new, combination, tuning or measurement.
+
+*--falsification* _TEST_
+	Nonblank failure criterion up to 1024 characters.
 
 *--from-job* _JOB_
 	With --via, fork the immutable candidate of a verified or rejected

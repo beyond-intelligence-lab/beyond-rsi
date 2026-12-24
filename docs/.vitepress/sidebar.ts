@@ -262,6 +262,7 @@ export const SIDEBAR: DefaultTheme.Sidebar = {
       collapsed: false,
       items: [
         { text: 'Architecture', link: '/maintainer/architecture' },
+        { text: 'Beyond-RSI field notes', link: '/maintainer/beyond-rsi-field-notes' },
         { text: 'CI', link: '/maintainer/ci' },
         { text: 'Work on the docs', link: '/maintainer/docs' },
         { text: 'Releasing', link: '/maintainer/releasing' },

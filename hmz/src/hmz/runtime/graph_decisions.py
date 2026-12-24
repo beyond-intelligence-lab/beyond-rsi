@@ -137,6 +137,7 @@ def evidence(
         refs.add(question["visit"])
         if visit.get("from_job"):
             refs.add(visit["from_job"])
+        refs.update(row["job"] for row in json.loads(visit.get("inputs", "[]")))
         for jid, job in reversed(jobs.items()):
             if jid in refs:
                 if jid not in direct:

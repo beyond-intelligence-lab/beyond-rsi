@@ -23,7 +23,12 @@ Distinguish what was attempted, what the evidence supports and what remains
 open. Group jobs by approach; do not count checkpoints as independent results.
 Surface a missing conclusion or an unexplored alternative without treating it
 as permission to act. A verified candidate is not necessarily a positive result
-or a published change.
+or a published change. Report proposed, queued, device-waiting and measuring
+work separately. A held lease alone does not establish a measurement.
+The decision maker may differ from the author. Do not credit an idea to B
+without checking the original hypothesis, worker reports and guidance.
+Only from_job establishes explicit code inheritance. State the difference
+between applying a patch, adapting a mechanism and referencing an idea.
 """
 )
 

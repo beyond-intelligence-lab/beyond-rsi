@@ -48,12 +48,25 @@ def _hello(call: Call) -> Event:
     }
 
 
+_GUIDANCE_LIMIT = 4096
+
+
+@dataclass
+class Guidance:
+    """Latest committed steer, shared only by assigned jobs of one exploration."""
+
+    revision: str = ""
+    message: str = ""
+
+
 @dataclass
 class Job:
     context: Fields
     spec: Fields
     commands: Pool
     records: list[Event]
+    guidance: Guidance | None = None
+    read: str = ""
     started: float = field(default_factory=time.monotonic)
     waiting: dict[str, tuple[str, float]] = field(
         default_factory=dict[str, tuple[str, float]]
@@ -62,6 +75,19 @@ class Job:
         default_factory=dict[str, tuple[str, float]]
     )
     sequence: int = 0
+
+    def updates(self, *, poll: bool = False) -> Fields:
+        if not self.guidance or not self.guidance.revision:
+            return {}
+        result = {"guidance_revision": self.guidance.revision}
+        if poll:
+            self.read = self.guidance.revision
+            result["guidance"] = self.guidance.message[:_GUIDANCE_LIMIT]
+            if len(self.guidance.message) > _GUIDANCE_LIMIT:
+                result["guidance_truncated"] = "true"
+        if self.read:
+            result["guidance_read"] = self.read
+        return result
 
     def leases(self, now: float) -> list[Event]:
         result: list[Event] = []
@@ -89,16 +115,28 @@ class Job:
                 "elapsed_seconds": int(now - since),
             }
             if reason := self.commands.blocker(slot, command=True):
+                owner = reason.rsplit(" ", 1)[-1].rpartition("/")[0]
+                if owner == slot.rpartition("/")[0]:
+                    reason += " (same job)"
                 entry["waiting_for"] = reason
             result.append(entry)
         return result
+
+
+@dataclass(frozen=True)
+class Command:
+    job: Job
+    slot: str
+    devices: str
+    queued: float
+    acquired: float
 
 
 class Commands:
     def __init__(self, changed: threading.Condition) -> None:
         self.changed = changed
         self.jobs: dict[str, Job] = {}
-        self.active: dict[object, tuple[Job, str, str]] = {}
+        self.active: dict[object, Command] = {}
 
     def snapshot(self, graph: str, jobs: Event) -> None:
         """Attach ephemeral device state only to the returned status projection."""
@@ -107,9 +145,15 @@ class Commands:
             for job in self.jobs.values():
                 key = job.context["job"]
                 if job.context["graph"] == graph and key in jobs:
-                    jobs[key] = {**jobs[key], "device_leases": job.leases(now)}
+                    jobs[key] = {
+                        **jobs[key],
+                        **job.updates(),
+                        "device_leases": job.leases(now),
+                    }
 
-    def bind(self, graph: str, job: Fields, spec: Fields) -> str:
+    def bind(
+        self, graph: str, job: Fields, spec: Fields, guidance: Guidance | None = None
+    ) -> str:
         token = secrets.token_hex(32)
         context = {
             "graph": graph,
@@ -121,7 +165,7 @@ class Commands:
         # same job still have to arbitrate access to that grant.
         held = job["devices"]
         commands = pool if held == "on-demand" else Pool(grant=devices(spec, held))
-        self.jobs[token] = Job(context, spec, commands, [])
+        self.jobs[token] = Job(context, spec, commands, [], guidance)
         return token
 
     @contextlib.contextmanager
@@ -177,21 +221,28 @@ class Commands:
             job = self.jobs.pop(token, None)
             if not job:
                 return {}
-            for peer, (parent, _, _) in list(self.active.items()):
-                if parent is job:
+            for peer, command in list(self.active.items()):
+                if command.job is job:
                     self.release(peer)
             self.changed.notify_all()
-            return {"commands": json.dumps(job.records)} if job.records else {}
+            result = job.updates()
+            if job.records:
+                result["commands"] = json.dumps(job.records)
+            return result
 
     def release(self, peer: object, exit_code: int | None = None) -> None:
         with self.changed:
             if active := self.active.pop(peer, None):
-                job, slot, resolved = active
+                job, slot = active.job, active.slot
                 job.commands.release(slot)
+                released = time.monotonic()
                 job.held.pop(slot, None)
                 job.records.append(
                     {
-                        "devices": resolved,
+                        "command": slot.rsplit("/", 1)[-1],
+                        "devices": active.devices,
+                        "wait_ms": int((active.acquired - active.queued) * 1000),
+                        "held_ms": int((released - active.acquired) * 1000),
                         "exit_code": exit_code
                         if exit_code is not None
                         else "interrupted",
@@ -206,9 +257,12 @@ class Commands:
             if not job:
                 raise ValueError("No active device context.")
             if op == "status":
-                return job.context
+                return {**job.context, **job.updates(poll=True)}
             if op == "release":
-                if call.peer not in self.active or self.active[call.peer][0] is not job:
+                if (
+                    call.peer not in self.active
+                    or self.active[call.peer].job is not job
+                ):
                     raise ValueError("No command on this connection.")
                 self.release(call.peer, call.params.get("exit_code"))
                 return job.context
@@ -220,7 +274,8 @@ class Commands:
             slot = f"{job.context['graph']}/{job.context['job']}/C{job.sequence}"
             spec = job.spec
             job.commands.enqueue(slot, claims, spec, command=True)
-            job.waiting[slot] = (request, time.monotonic())
+            queued = time.monotonic()
+            job.waiting[slot] = (request, queued)
             try:
                 while True:
                     if call.cancelled.is_set() or call.peer.closed:
@@ -257,12 +312,15 @@ class Commands:
                             timeout=2,
                         )
                         continue
+                    acquired = time.monotonic()
                     resolved = describe(claims)
                     if job.context["devices"] == "on-demand":
-                        job.held[slot] = (resolved, time.monotonic())
-                    self.active[call.peer] = job, slot, resolved
+                        job.held[slot] = (resolved, acquired)
+                    self.active[call.peer] = Command(
+                        job, slot, resolved, queued, acquired
+                    )
                     call.peer.closing(lambda: self.release(call.peer))
-                    return {**job.context, "devices": resolved}
+                    return {**job.context, **job.updates(), "devices": resolved}
             finally:
                 job.waiting.pop(slot, None)
                 job.commands.withdraw(slot)

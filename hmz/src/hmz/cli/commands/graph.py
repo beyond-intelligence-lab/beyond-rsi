@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import statistics
 import time
 from collections import Counter
 from typing import TYPE_CHECKING, Any, cast
@@ -16,6 +17,27 @@ _MAX_STEPS = 100
 
 if TYPE_CHECKING:
     from hmz.cli.tree import Call
+
+
+def _durations(jobs: dict[str, Any]) -> dict[str, Any]:
+    """Summarize measured daemon intervals per grant, including interrupted releases."""
+    samples: dict[str, list[dict[str, int]]] = {}
+    for job in jobs.values():
+        for command in json.loads(job.get("commands", "[]")):
+            if "wait_ms" in command and "held_ms" in command:
+                samples.setdefault(command["devices"], []).append(command)
+    result: dict[str, Any] = {}
+    for grant, rows in samples.items():
+        row: dict[str, Any] = {"count": len(rows)}
+        for key in ("wait_ms", "held_ms"):
+            values = sorted(r[key] for r in rows)
+            row[key] = {
+                "median": statistics.median(values),
+                "p95": values[(95 * len(values) - 1) // 100],
+                "max": values[-1],
+            }
+        result[grant] = row
+    return result
 
 
 def _snapshot(command: str, state: dict[str, Any]) -> dict[str, Any]:
@@ -37,11 +59,21 @@ def _snapshot(command: str, state: dict[str, Any]) -> dict[str, Any]:
                 "fingerprint": job.get("fingerprint", ""),
                 **{
                     k: data[k]
-                    for k in ("metrics", "protocol", "outcome", "evidence")
+                    for k in (
+                        "metrics",
+                        "protocol",
+                        "outcome",
+                        "evidence",
+                        "skills",
+                        "build",
+                        "samples",
+                        "assessment",
+                        "contributions",
+                    )
                     if k in data
                 },
             }
-        return {**result, "records": records}
+        return {**result, "records": records, "commands": _durations(jobs)}
 
     latest = {k: v for k, v in run.items() if k not in {"last", "message", "guidance"}}
     if run:
@@ -71,6 +103,10 @@ def _snapshot(command: str, state: dict[str, Any]) -> dict[str, Any]:
     return {
         **result,
         "latest": latest,
+        "origins": Counter(e.get("origin", "unknown") for e in state["edges"].values()),
+        "mechanisms": Counter(
+            e.get("mechanism", "unknown") for e in state["edges"].values()
+        ),
         "jobs": Counter(job["status"] for job in jobs.values()),
         "outcomes": Counter(
             job["outcome"] for job in jobs.values() if job.get("outcome")
@@ -208,7 +244,9 @@ def _step(
             'To finish return {"op":"done","params":{}}. '
             "Only root visits omit via. Your edges start deferred; selection is "
             "separate from this run. "
-            "after, from_job, lock and devices are optional. "
+            "after, from_job, inputs, lock, devices and proposal metadata are optional. "
+            "With via, use inputs like adapt:J4,reference:J7 to declare reviewed "
+            "sources without changing checkout. "
             f"GPU allowlist: {state.get('profile', {}).get('gpu', '')}. "
             "Use devices=none without hardware, on-demand for intermittent access, "
             "shared:KIND:ID for concurrent-safe work or exclusive:KIND:ID for isolation. "
@@ -295,8 +333,18 @@ _args = {
     "init": ("repo",),
     "show": (),
     "history": (),
-    "visit": ("node", "goal", "via", "after", "from_job"),
-    "edge": ("source", "target", "reason", "decision"),
+    "visit": ("node", "goal", "via", "after", "from_job", "inputs"),
+    "edge": (
+        "source",
+        "target",
+        "reason",
+        "decision",
+        "origin",
+        "source_events",
+        "parent_jobs",
+        "mechanism",
+        "falsification",
+    ),
     "work": ("visit", "agent", "task", "lock", "devices"),
     "verify": ("visit", "agent", "task", "devices"),
     "publish": ("visit",),
@@ -364,11 +412,11 @@ _fields = {
     "restore": "visit digest bytes storage",
     "explore": "run status",
     "stop": "run status",
-    "metrics": "revision run records",
-    "summary": "revision run latest jobs outcomes candidates",
+    "metrics": "revision run records commands",
+    "summary": "revision run latest jobs outcomes candidates origins mechanisms",
     "steer": "run message",
     "decide": "edge decision reason by",
-    "status": "revision paused run nodes visits edges jobs questions queue",
+    "status": "revision paused run nodes visits edges jobs questions queue lineage",
     "feedback": "policy conductor",
     "answer": "question reply by",
     "questions": "questions",
@@ -377,17 +425,29 @@ _fields = {
     "configure": "profile",
     "init": "repo branch base",
     "history": "events",
-    "show": "repo branch base revision visits jobs edges paused profile feedback questions",
-    "visit": "visit node goal path base via after from_job shared",
-    "edge": "edge source target reason decision",
-    "work": "job visit chat candidate answer status outcome reason checkpoint commands",
-    "verify": "job visit chat candidate answer status measurement commands",
+    "show": "repo branch base revision visits jobs edges paused profile feedback questions lineage",
+    "visit": "visit node goal path base via after from_job shared inputs",
+    "edge": (
+        "edge source target reason decision origin source_events "
+        "parent_jobs mechanism falsification"
+    ),
+    "work": (
+        "job visit chat candidate answer status outcome reason checkpoint "
+        "commands attachments guidance_revision guidance_read"
+    ),
+    "verify": (
+        "job visit chat candidate answer status measurement commands "
+        "guidance_revision guidance_read"
+    ),
     "publish": "visit commit",
     "pause": "paused",
     "resume": "paused",
 }
 _types = {
     "records": "object",
+    "lineage": "list",
+    "origins": "object",
+    "mechanisms": "object",
     "latest": "object",
     "outcomes": "object",
     "candidates": "object",
@@ -408,6 +468,17 @@ _types = {
 def _arg(name: str, op: str = "") -> Arg:
     if name == "force":
         return Arg(("--force",), "also cancel this exploration's active turns")
+    extras = {
+        "inputs": ("LIST", "additional reviewed sources e.g. adapt:J2,reference:J3"),
+        "origin": ("ROLE", "idea source: user, operator, B, worker or joint"),
+        "source_events": ("LIST", "comma-separated earlier event numbers"),
+        "parent_jobs": ("LIST", "comma-separated measured parent jobs"),
+        "mechanism": ("KIND", "new, combination, tuning or measurement"),
+        "falsification": ("TEST", "evidence that would refute the hypothesis"),
+    }
+    if name in extras:
+        metavar, help_text = extras[name]
+        return Arg(("--" + name.replace("_", "-"),), help_text, metavar=metavar)
     if name == "from_job":
         return Arg(
             ("--from-job",),
@@ -590,7 +661,7 @@ COMMANDS = (
                         Field(
                             key,
                             "object"
-                            if op == "status" and key == "run"
+                            if (op, key) in {("status", "run"), ("metrics", "commands")}
                             else _types.get(key, "string"),
                             key,
                         )
